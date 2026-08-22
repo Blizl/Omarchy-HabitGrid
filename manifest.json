@@ -3,7 +3,7 @@
   "id": "vliang.habitgrid",
   "name": "HabitGrid",
   "version": "0.1.0",
-  "author": "vliang",
+  "author": "Blizl Labs LLC",
   "license": "MIT",
   "description": "Habit tracking from the bar: a GitHub-style contribution graph per habit, one click to log today.",
   "kinds": ["bar-widget"],
