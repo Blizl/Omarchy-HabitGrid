@@ -16,5 +16,10 @@
     "category": "Productivity",
     "allowMultiple": false,
     "defaultSection": "center"
+  },
+  "metadata": {
+    "category": "Productivity",
+    "documentation": "https://github.com/Blizl/Omarchy-HabitGrid#readme",
+    "issues": "https://github.com/Blizl/Omarchy-HabitGrid/issues"
   }
 }
