@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "vliang.habitgrid",
+  "name": "HabitGrid",
+  "version": "0.1.0",
+  "author": "vliang",
+  "license": "MIT",
+  "description": "Habit tracking from the bar: a GitHub-style contribution graph per habit, one click to log today.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "HabitGrid",
+    "description": "Contribution graph for each habit, with one-click +1 for today",
+    "category": "Productivity",
+    "allowMultiple": false,
+    "defaultSection": "center"
+  }
+}

@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""The default HabitGrid backend: one markdown file in an Obsidian vault.
+
+It implements the HabitGrid backend contract (see the plugin README, "Writing
+your own backend"):
+
+    habitgrid-obsidian-markdown list
+        -> {"habits": [{"name", "goal", "today", "history"}, ...]}
+    habitgrid-obsidian-markdown increment <name>
+        -> the updated habit object, after +1 for today
+    habitgrid-obsidian-markdown decrement <name>
+        -> the updated habit object, after -1 for today (the optional verb
+           behind the panel's hidden undo; floors at 0)
+
+Configuration arrives in the environment, as the contract specifies:
+
+    HABITGRID_OPT_FILE       habit file to use  (config: backends."obsidian-markdown".file)
+    HABITGRID_TODAY          ISO date to treat as today
+    HABITGRID_HISTORY_DAYS   how many days of history to report
+
+The same values can be given as --file / --date / --history-days when running
+this backend by hand. Everything about the file format -- the lossless
+round-trip, first-occurrence-wins, atomic writes -- is docs/SPEC.md, and is
+this backend's business alone.
+
+If the habit file does not exist it is created from SPEC's seed template, so a
+fresh machine shows three habits instead of an empty panel.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import date, timedelta
+
+sys.path.insert(
+    0,
+    # realpath first: the plugin may be installed as a symlink, and we still
+    # need the lib/ that sits next to the *real* bin/.
+    os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"),
+)
+
+import habitgrid_markdown as markdown  # noqa: E402  (path set up above)
+
+DEFAULT_HISTORY_DAYS = 371
+
+
+def main(argv: list[str]) -> int:
+    args = build_parser().parse_args(argv)
+
+    path = markdown.expand_path(args.file or os.environ.get("HABITGRID_OPT_FILE") or markdown.DEFAULT_HABITS_FILE)
+    today = _today(args.date)
+    history_days = _history_days(args.history_days)
+
+    text = _read_or_seed(path, today)
+
+    if args.command in ("increment", "decrement"):
+        text = _apply(args.command, path, text, args.habit.strip(), today)
+        habit = _habit_json(markdown.parse(text), args.habit.strip(), today, history_days)
+        if habit is None:
+            # The habit is not in ## Definitions, but the count is real and was
+            # written; report it rather than pretending nothing happened.
+            habit = _undefined_habit_json(markdown.parse(text), args.habit.strip(), today, history_days)
+        json.dump(habit, sys.stdout)
+    else:
+        parsed = markdown.parse(text)
+        habits = [
+            _habit_json(parsed, definition.name, today, history_days, args.year)
+            for definition in parsed.definitions
+        ]
+        # The file holds every year ever logged, but `history` only carries the
+        # requested window -- so say which years exist, for the year stepper.
+        json.dump({"habits": habits, "years": _years_in(parsed)}, sys.stdout)
+
+    sys.stdout.write("\n")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="habitgrid-obsidian-markdown", description=__doc__)
+    parser.add_argument("--file", help="habit file to read and write")
+    parser.add_argument("--date", help="ISO date to treat as today")
+    parser.add_argument("--history-days", type=int, help="days of history to report")
+
+    commands = parser.add_subparsers(dest="command", required=True)
+    listing = commands.add_parser("list", help="print every defined habit as JSON")
+    listing.add_argument("--year", type=int, help="report this calendar year only")
+    for name, help_text in (("increment", "add 1 to"), ("decrement", "subtract 1 from")):
+        command = commands.add_parser(name, help=f"{help_text} a habit for today")
+        command.add_argument("habit", help="habit name as written under ## Definitions")
+    return parser
+
+
+def _today(raw: str | None) -> date:
+    value = raw or os.environ.get("HABITGRID_TODAY")
+    if not value:
+        return date.today()
+    return date.fromisoformat(value)
+
+
+def _history_days(raw: int | None) -> int:
+    value = raw if raw is not None else _int_or_none(os.environ.get("HABITGRID_HISTORY_DAYS"))
+    if value is None or value < 1:
+        return DEFAULT_HISTORY_DAYS
+    return value
+
+
+def _int_or_none(raw: str | None) -> int | None:
+    try:
+        return int(raw) if raw is not None else None
+    except ValueError:
+        return None
+
+
+def _read_or_seed(path: str, today: date) -> str:
+    """The file's contents, creating it from SPEC's seed template if missing."""
+    text = markdown.read_text(path)
+    if text is not None:
+        return text
+    text = markdown.seed_text(today.isoformat())
+    markdown.write_atomically(path, text)
+    return text
+
+
+def _apply(command: str, path: str, text: str, name: str, today: date) -> str:
+    """Run one increment/decrement and write the result, if anything changed."""
+    if not name:
+        raise ValueError("habit name must not be empty")
+    if ":" in name or "|" in name:
+        raise ValueError("habit names must not contain ':' or '|'")
+
+    change = markdown.increment if command == "increment" else markdown.decrement
+    updated = change(text, name, today.isoformat())
+    if updated != text:
+        markdown.write_atomically(path, updated)
+    return updated
+
+
+def _habit_json(parsed, name: str, today: date, history_days: int,
+                year: int | None = None) -> dict | None:
+    definition = parsed.definition(name)
+    if definition is None:
+        return None
+    history = parsed.history(definition.name)
+    return {
+        "name": definition.name,
+        "goal": definition.goal,
+        "today": parsed.count_on(today.isoformat(), definition.name),
+        "history": (_year_history(history, year) if year is not None
+                    else _windowed_history(history, today, history_days)),
+    }
+
+
+def _years_in(parsed) -> list[int]:
+    """Every year with at least one logged count, newest first."""
+    years = set()
+    for section in parsed.sections:
+        if any(entry.count >= 1 for entry in section.entries):
+            years.add(int(section.day[:4]))
+    return sorted(years, reverse=True)
+
+
+def _year_history(history: dict[str, int], year: int) -> dict[str, int]:
+    """Just one calendar year, for the panel's year switcher."""
+    prefix = f"{year:04d}-"
+    return {day: count for day, count in sorted(history.items()) if day.startswith(prefix)}
+
+
+def _undefined_habit_json(parsed, name: str, today: date, history_days: int) -> dict:
+    """A habit that has log entries but no `## Definitions` line."""
+    return {
+        "name": name,
+        "goal": None,
+        "today": parsed.count_on(today.isoformat(), name),
+        "history": _windowed_history(parsed.history(name), today, history_days),
+    }
+
+
+def _windowed_history(history: dict[str, int], today: date, history_days: int) -> dict[str, int]:
+    """Only the recent days, so a decade-old log stays a small JSON payload."""
+    oldest = (today - timedelta(days=history_days - 1)).isoformat()
+    newest = today.isoformat()
+    return {day: count for day, count in sorted(history.items()) if oldest <= day <= newest}
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, ValueError) as error:
+        # The contract: non-zero exit, human-readable reason on stderr.
+        print(f"habitgrid-obsidian-markdown: {error}", file=sys.stderr)
+        sys.exit(1)

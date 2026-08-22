@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+"""habitgrid -- the HabitGrid plugin's front-end: config, backends, display.
+
+The QML panel runs nothing but this program. It reads
+~/.config/habitgrid/config.json, runs every configured source's backend, and
+turns their counts into the finished model the panel draws: habit chips and a
+GitHub-style contribution grid. Backends are interchangeable -- this file knows
+nothing about markdown, Obsidian or HTTP.
+
+  habitgrid view [--habit NAME] [--source N] [--year YYYY]
+                                  JSON model for the panel (chips + grid)
+  habitgrid list [--year YYYY]    the same data as a readable table
+  habitgrid increment <habit> [--source N]
+                                  +1 for today, via the owning backend
+  habitgrid decrement <habit> [--source N]
+                                  -1 for today (the panel's hidden undo)
+  habitgrid config [--json]       the effective configuration, defaults included
+  habitgrid backend               path of the first source's backend executable
+
+Global options: --config PATH (use another config file), --date YYYY-MM-DD
+(treat that date as today; backends are told too).
+
+`view` always prints a JSON object, even when a backend fails -- the panel
+needs something to render, and `error` is where the reason goes. One source
+failing never hides the others.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from datetime import date
+
+PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(PLUGIN_DIR, "lib"))
+
+import habitgrid_config as configuration  # noqa: E402  (path set up above)
+import habitgrid_display as display  # noqa: E402
+
+# A backend that hangs must not hang the panel with it.
+BACKEND_TIMEOUT_SECONDS = 15
+
+
+@dataclass
+class LoadedSource:
+    """One source's answer: its habits, or why there are none."""
+
+    source: configuration.Source
+    backend_path: str
+    habits: list = field(default_factory=list)
+    can_increment: bool = True
+    years: list = field(default_factory=list)
+    error: str = ""
+
+
+def main(argv: list[str]) -> int:
+    args = build_parser().parse_args(argv)
+
+    config = configuration.load(args.config)
+    today = date.fromisoformat(args.date) if args.date else date.today()
+    year = getattr(args, "year", None)
+
+    if args.command == "backend":
+        print(configuration.resolve_backend(config.backend, PLUGIN_DIR))
+        return 0
+    if args.command == "config":
+        return run_config(config, as_json=args.json)
+    if args.command in ("increment", "decrement"):
+        return run_change(config, today, args.command, args.habit, args.source)
+    if args.command == "list":
+        return run_list(config, today, year)
+    return run_view(config, today, year, args.habit, args.source)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="habitgrid", description=__doc__)
+    parser.add_argument("--config", help="config file to use instead of the default")
+    parser.add_argument("--date", help="ISO date to treat as today")
+
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    view = commands.add_parser("view", help="JSON model for the panel")
+    view.add_argument("--habit", help="habit to build the grid for (default: the first)")
+    view.add_argument("--source", type=int, help="index of the habit's source")
+    view.add_argument("--year", type=int, help="show this calendar year instead of the past year")
+
+    listing = commands.add_parser("list", help="show every habit as a readable table")
+    listing.add_argument("--year", type=int, help="show this calendar year")
+
+    for name, help_text in (("increment", "add 1 to"), ("decrement", "subtract 1 from")):
+        command = commands.add_parser(name, help=f"{help_text} a habit for today")
+        command.add_argument("habit", help="habit name")
+        command.add_argument("--source", type=int, help="index of the habit's source")
+
+    config = commands.add_parser("config", help="show the effective configuration")
+    config.add_argument("--json", action="store_true", help="machine-readable output")
+
+    commands.add_parser("backend", help="print the first source's backend executable path")
+    return parser
+
+
+# --------------------------------------------------------------------------
+# Commands
+# --------------------------------------------------------------------------
+
+
+def run_view(config, today: date, year: int | None,
+             selected: str | None, source_index: int | None) -> int:
+    loaded = load_sources(config, today, year)
+    document = build_view(config, today, year, loaded, selected, source_index)
+    json.dump(document, sys.stdout)
+    sys.stdout.write("\n")
+    return 1 if document["error"] else 0
+
+
+def run_list(config, today: date, year: int | None) -> int:
+    loaded = load_sources(config, today, year)
+    document = build_view(config, today, year, loaded, None, None)
+
+    for warning in document["warnings"]:
+        print(f"warning: {warning}", file=sys.stderr)
+    for failure in document["errors"]:
+        print(f"habitgrid: {failure['backend']}: {failure['message']}", file=sys.stderr)
+
+    if not document["habits"]:
+        if document["error"]:
+            return 1
+        print("no habits defined")
+        return 0
+
+    multi_source = len(config.sources) > 1
+    for habit in document["habits"]:
+        goal = f"/{habit['goal']}" if habit["goal"] else ""
+        origin = f"  [{habit['backend']}]" if multi_source else ""
+        print(
+            f"{habit['name']:<16} {str(habit['count']) + goal:<7}"
+            f"streak {habit['streak']:<4} {habit['activeDays']} active days"
+            f"   {habit['total']} total{origin}"
+        )
+    return 1 if document["error"] else 0
+
+
+def run_change(config, today: date, verb: str, habit: str, source_index: int | None) -> int:
+    """increment/decrement: find the habit's source, then ask its backend."""
+    name = habit.strip()
+    if not name:
+        print("habitgrid: habit name must not be empty", file=sys.stderr)
+        return 2
+
+    source, problem = choose_source_for(config, today, name, source_index)
+    if source is None:
+        print(f"habitgrid: {problem}", file=sys.stderr)
+        return 1
+
+    backend_path = configuration.resolve_backend(source.backend, PLUGIN_DIR)
+    payload, error = call_backend(source, backend_path, today, [verb, name])
+    if error:
+        print(f"habitgrid: {error}", file=sys.stderr)
+        return 1
+
+    habits = display.normalize({"habits": [payload]}, today)
+    print(habits[0].count if habits else 0)
+    return 0
+
+
+def choose_source_for(config, today: date, name: str, source_index: int | None):
+    """Which source owns this habit. Returns (source, reason it is not there).
+
+    An explicit index wins; with a single source there is no question; only a
+    genuinely ambiguous multi-source config costs us a lookup.
+    """
+    if source_index is not None:
+        for source in config.sources:
+            if source.index == source_index:
+                return source, ""
+        return None, f"there is no source {source_index}"
+    if len(config.sources) == 1:
+        return config.sources[0], ""
+
+    read_only = ""
+    for loaded in load_sources(config, today, None):
+        if not any(habit.name == name for habit in loaded.habits):
+            continue
+        if loaded.can_increment:
+            return loaded.source, ""
+        read_only = loaded.source.backend
+
+    if read_only:
+        return None, f"the {read_only} source is read-only"
+    return None, f"no source has a habit called {name}"
+
+
+def run_config(config, as_json: bool) -> int:
+    document = config.to_dict()
+    for entry in document["sources"]:
+        path = configuration.resolve_backend(entry["backend"], PLUGIN_DIR)
+        entry["backendPath"] = path
+        entry["backendExists"] = os.path.isfile(path)
+
+    if as_json:
+        json.dump(document, sys.stdout)
+        sys.stdout.write("\n")
+        return 0
+
+    missing = "" if document["exists"] else "  (missing, using defaults)"
+    print(f"config file   {document['path']}{missing}")
+    for entry in document["sources"]:
+        found = "" if entry["backendExists"] else "  (NOT FOUND)"
+        print(f"source {entry['index']}      {entry['backend']}{found}")
+        print(f"  path        {entry['backendPath']}")
+        print(f"  options     {json.dumps(entry['options'])}")
+    print(f"palette       {document['palette']}")
+    print(f"pull every    {document['sync']['pullIntervalSeconds']}s")
+    print(f"push mode     {document['sync']['pushMode']}")
+    for warning in document["warnings"]:
+        print(f"warning       {warning}")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# Running the backends
+# --------------------------------------------------------------------------
+
+
+def load_sources(config, today: date, year: int | None) -> list[LoadedSource]:
+    """Ask every source for its habits. A failure is confined to its source."""
+    loaded = []
+    for source in config.display_sources:
+        backend_path = configuration.resolve_backend(source.backend, PLUGIN_DIR)
+        arguments = ["list"]
+        if year is not None:
+            arguments += ["--year", str(year)]
+
+        payload, error = call_backend(source, backend_path, today, arguments)
+        loaded.append(
+            LoadedSource(
+                source=source,
+                backend_path=backend_path,
+                habits=display.normalize(payload, today) if payload else [],
+                can_increment=can_increment(payload),
+                years=reported_years(payload),
+                error=error,
+            )
+        )
+    return loaded
+
+
+def reported_years(payload) -> list[int]:
+    """Years a backend says it holds data for, beyond the window it sent."""
+    if not isinstance(payload, dict):
+        return []
+    raw = payload.get("years")
+    if not isinstance(raw, list):
+        return []
+    return [year for year in raw if isinstance(year, int) and not isinstance(year, bool)]
+
+
+def can_increment(payload) -> bool:
+    """Whether the backend accepts writes.
+
+    Read-only backends (the GitHub one, say) report `canIncrement: false` and
+    the panel hides its +1. Anything else -- absent, malformed, an older
+    backend that never heard of the flag -- means yes, which keeps the flag
+    genuinely optional.
+    """
+    if not isinstance(payload, dict):
+        return True
+    return payload.get("canIncrement") is not False
+
+
+def call_backend(source, backend_path: str, today: date, arguments: list[str]):
+    """Run one backend and parse its stdout. Returns (payload, error message)."""
+    if not os.path.isfile(backend_path):
+        return None, f"backend not found: {backend_path}"
+
+    environment = configuration.backend_env(source, today.isoformat())
+    try:
+        completed = subprocess.run(
+            [backend_path, *arguments],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=BACKEND_TIMEOUT_SECONDS,
+        )
+    except PermissionError:
+        return None, f"backend is not executable: {backend_path}"
+    except subprocess.TimeoutExpired:
+        return None, f"backend timed out after {BACKEND_TIMEOUT_SECONDS}s: {backend_path}"
+    except OSError as error:
+        return None, f"could not run backend {backend_path}: {error}"
+
+    if completed.returncode != 0:
+        return None, _first_line(completed.stderr) or f"backend exited with status {completed.returncode}"
+
+    try:
+        return json.loads(completed.stdout), ""
+    except json.JSONDecodeError:
+        return None, f"backend printed invalid JSON: {_first_line(completed.stdout)}"
+
+
+def _first_line(text: str) -> str:
+    for line in (text or "").splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+# --------------------------------------------------------------------------
+# The model the panel renders
+# --------------------------------------------------------------------------
+
+
+def build_view(config, today: date, year: int | None, loaded: list[LoadedSource],
+               selected: str | None, source_index: int | None) -> dict:
+    """Chips for every habit of every source, plus the selected one's grid."""
+    if config.too_many_sources:
+        loaded = []
+    entries = [(source, habit) for source in loaded for habit in source.habits]
+    chosen = pick_entry(entries, selected, source_index)
+
+    all_habits = [habit for _, habit in entries]
+    errors = [
+        {"source": source.source.index, "backend": source.source.backend,
+         "message": source.error}
+        for source in loaded if source.error
+    ]
+    if config.too_many_sources:
+        errors.insert(0, {
+            "source": -1,
+            "backend": "config",
+            "message": (f"{len(config.sources)} sources configured; "
+                        f"HabitGrid supports at most {configuration.MAX_SOURCES}"),
+        })
+
+    return {
+        "today": today.isoformat(),
+        "year": year,
+        "years": display.years_with_data(
+            all_habits, today, [y for source in loaded for y in source.years]),
+        # Logging is only ever about today, so a past year is read-only.
+        "canLogToday": year is None or year == today.year,
+        "palette": config.palette,
+        "sync": {
+            "pullIntervalSeconds": config.pull_interval_seconds,
+            "pushMode": config.push_mode,
+        },
+        "sources": [
+            {
+                "index": source.source.index,
+                "backend": source.source.backend,
+                "canIncrement": source.can_increment,
+                "error": source.error,
+            }
+            for source in loaded
+        ],
+        "warnings": list(config.warnings),
+        "errors": errors,
+        # A single string for the simple case; `errors` has the detail.
+        "error": errors[0]["message"] if errors and not entries else "",
+        "selected": chosen[1].name if chosen else "",
+        "selectedSource": chosen[0].source.index if chosen else -1,
+        "canIncrement": bool(chosen and chosen[0].can_increment),
+        "habits": [
+            summarize_entry(source, habit, today, year) for source, habit in entries
+        ],
+        "grid": display.build_grid(chosen[1], today, year) if chosen else None,
+    }
+
+
+def summarize_entry(source: LoadedSource, habit, today: date, year: int | None) -> dict:
+    summary = display.summarize(habit, today, year)
+    summary["source"] = source.source.index
+    summary["backend"] = source.source.backend
+    summary["canIncrement"] = source.can_increment
+    return summary
+
+
+def pick_entry(entries: list, selected: str | None, source_index: int | None):
+    """The requested habit, falling back to the first one available."""
+    if selected:
+        for source, habit in entries:
+            if habit.name != selected:
+                continue
+            if source_index is None or source.source.index == source_index:
+                return source, habit
+    return entries[0] if entries else None
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, ValueError) as error:
+        print(f"habitgrid: {error}", file=sys.stderr)
+        sys.exit(1)

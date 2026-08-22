@@ -1,0 +1,775 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>HabitGrid — reference design prop</title>
+<style>
+/* ============================================================
+   HabitGrid — design prop for Omarchy Quattro (Quickshell/QML)
+   Self-contained. No external resources. Every value here is
+   mirrored in DESIGN.md; treat DESIGN.md as authoritative.
+   ============================================================ */
+
+/* ---------- TOKENS: dark (default) -------------------------
+   Non-grid colors are TOKENS -> map to Omarchy theme vars.
+   Grid greens are FIXED GitHub palette, theme-independent.  */
+:root,
+[data-theme="dark"] {
+  --bg:              #101216;  /* panel background   -> theme background      */
+  --surface:         #191C22;  /* chips, buttons     -> background +6% light  */
+  --surface-hover:   #22262E;  /* hover fill         -> background +11%       */
+  --surface-press:   #14171C;  /* pressed fill       -> background -2%        */
+  --border:          #2A2F37;  /* hairlines          -> background +14%       */
+  --text-primary:    #E6E9EF;  /* -> theme foreground                          */
+  --text-secondary:  #9AA3B2;
+  --text-muted:      #7C8695;
+  --accent:          #7AA2F7;  /* -> theme accent (usually color4)             */
+  --accent-hover:    #8FB3FF;
+  --accent-press:    #6690E8;
+  --accent-subtle:   #1E2637;  /* accent @ ~16% over surface, precomputed      */
+  --on-accent:       #0C0E12;
+  --danger:          #F7768E;
+
+  /* grid: FIXED GitHub dark palette */
+  --l0: #161B22;
+  --l1: #0E4429;
+  --l2: #006D32;
+  --l3: #26A641;
+  --l4: #39D353;
+
+  --cell-stroke:       rgba(255,255,255,0.045);
+  --cell-stroke-hover: rgba(230,233,239,0.55);
+  --tooltip-bg:        #1C2027;
+  --tooltip-border:    #343A44;
+  --shadow:            0 4px 14px rgba(0,0,0,0.45);
+}
+
+/* ---------- TOKENS: light ---------------------------------- */
+[data-theme="light"] {
+  --bg:              #FFFFFF;
+  --surface:         #F6F7F9;
+  --surface-hover:   #ECEEF1;
+  --surface-press:   #E2E5E9;
+  --border:          #D8DCE1;
+  --text-primary:    #1F2328;
+  --text-secondary:  #59636E;
+  --text-muted:      #6E7781;
+  --accent:          #2F6FEB;
+  --accent-hover:    #4680F0;
+  --accent-press:    #2560D0;
+  --accent-subtle:   #E4EDFD;
+  --on-accent:       #FFFFFF;
+  --danger:          #CF222E;
+
+  /* grid: FIXED GitHub light palette */
+  --l0: #EBEDF0;
+  --l1: #9BE9A8;
+  --l2: #40C463;
+  --l3: #30A14E;
+  --l4: #216E39;
+
+  --cell-stroke:       rgba(27,31,35,0.06);
+  --cell-stroke-hover: rgba(31,35,40,0.45);
+  --tooltip-bg:        #24292F;
+  --tooltip-border:    #24292F;
+  --shadow:            0 4px 14px rgba(31,35,40,0.16);
+}
+
+/* ---------- page chrome (PROP ONLY, not part of the design) */
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0;
+  background: #07080A;
+  font-family: "JetBrains Mono", "CaskaydiaMono Nerd Font", "DejaVu Sans Mono", ui-monospace, monospace;
+  -webkit-font-smoothing: antialiased;
+}
+[data-theme="light"] body, body.lightpage { background: #C9CDD3; }
+#stage {
+  min-height: 100vh;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 20px; padding: 32px 16px;
+}
+.propbar {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 10px; color: #6B7280; letter-spacing: .04em;
+}
+.propbar b { color: #9AA3B2; font-weight: 600; }
+.propbar button {
+  font: inherit; font-size: 10px;
+  background: #14161B; color: #9AA3B2;
+  border: 1px solid #2A2F37; border-radius: 5px;
+  padding: 4px 9px; cursor: pointer;
+}
+.propbar button:hover { background: #1C2027; color: #E6E9EF; }
+.propbar button[aria-pressed="true"] { background: #232833; color: #E6E9EF; border-color: #3A414D; }
+
+/* ============================================================
+   PANEL — 808 x 264 (normal state)
+   ============================================================ */
+#panel {
+  position: relative;
+  width: 808px;
+  padding: 16px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--text-primary);
+  overflow: hidden;              /* never a scrollbar */
+  user-select: none;
+}
+#panel[data-state="normal"] { height: 264px; }
+
+/* ---------- HEADER (36px) ---------------------------------- */
+#header {
+  height: 36px;
+  display: flex; align-items: center; justify-content: space-between;
+}
+#hdr-left { display: flex; flex-direction: column; gap: 3px; }
+#hdr-name {
+  font-size: 13px; font-weight: 600; line-height: 15px;
+  color: var(--text-primary); letter-spacing: .01em;
+}
+#hdr-today {
+  font-size: 11px; line-height: 13px; color: var(--text-secondary);
+  display: flex; align-items: center; gap: 7px;
+}
+#hdr-today .num { color: var(--text-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
+#meter {
+  width: 96px; height: 3px; border-radius: 2px;
+  background: var(--l0);
+  box-shadow: inset 0 0 0 1px var(--cell-stroke);
+  overflow: hidden;
+}
+#meter > i { display: block; height: 100%; width: 0%; background: var(--l2); transition: width 140ms ease-out, background-color 140ms ease-out; }
+
+#hdr-right { display: flex; align-items: center; gap: 10px; }
+#hint { font-size: 9px; color: var(--text-muted); letter-spacing: .03em; }
+#plus {
+  font: inherit; font-size: 12px; font-weight: 700; letter-spacing: .02em;
+  height: 30px; min-width: 54px; padding: 0 12px;
+  background: var(--accent); color: var(--on-accent);
+  border: none; border-radius: 6px; cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+#plus:hover  { background: var(--accent-hover); }
+#plus:active { background: var(--accent-press); }
+#plus:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- CHIP ROW (26px, 14px above and below) ---------- */
+#chips {
+  height: 26px; margin-top: 14px;
+  display: flex; align-items: center; gap: 8px;
+}
+.chip {
+  height: 26px; padding: 0 10px;
+  display: inline-flex; align-items: center; gap: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px;
+  font: inherit; font-size: 11px; font-weight: 500; line-height: 1;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+}
+.chip:hover { background: var(--surface-hover); color: var(--text-primary); }
+.chip:active { background: var(--surface-press); }
+.chip[aria-selected="true"] {
+  background: var(--accent-subtle);
+  border-color: var(--accent);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chip .dot {
+  width: 6px; height: 6px; border-radius: 1.5px;
+  background: var(--l0);
+  box-shadow: inset 0 0 0 1px var(--cell-stroke);
+  flex: 0 0 auto;
+}
+
+/* ---------- GRID BLOCK ------------------------------------- */
+#gridblock { margin-top: 14px; display: flex; align-items: flex-start; }
+#weekdays {
+  width: 28px; margin-right: 9px;
+  padding-top: 18px;                  /* month strip 14 + gap 4 */
+  display: flex; flex-direction: column;
+}
+#weekdays span {
+  height: 11px; margin-bottom: 3px;
+  font-size: 9px; line-height: 11px; color: var(--text-secondary);
+  text-align: right;
+}
+#gridcol { width: 739px; }
+#months { position: relative; height: 14px; margin-bottom: 4px; }
+#months span {
+  position: absolute; top: 0;
+  font-size: 9px; line-height: 14px; letter-spacing: .02em;
+  color: var(--text-secondary); white-space: nowrap;
+}
+#grid {
+  position: relative;
+  height: 95px;
+  display: flex; gap: 3px;
+  outline: none;
+}
+.week { display: flex; flex-direction: column; gap: 3px; }
+.cell {
+  width: 11px; height: 11px; border-radius: 2px;
+  background: var(--l0);
+  box-shadow: inset 0 0 0 1px var(--cell-stroke);
+  transition: background-color 120ms ease-out;
+}
+.cell.l1 { background: var(--l1); }
+.cell.l2 { background: var(--l2); }
+.cell.l3 { background: var(--l3); }
+.cell.l4 { background: var(--l4); }
+.cell.future { background: transparent; box-shadow: none; }
+.cell.today { box-shadow: inset 0 0 0 1px var(--text-secondary); }
+.cell.hov   { box-shadow: inset 0 0 0 1px var(--cell-stroke-hover); }
+.cell.kb    { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+.cell.bump  { box-shadow: inset 0 0 0 1px var(--text-primary); }
+.cell.today.clickable { cursor: pointer; }
+
+/* ---------- FOOTER (16px, 13px above) ---------------------- */
+#footer {
+  height: 16px; margin-top: 13px;
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 10px; color: var(--text-secondary);
+}
+#stats { font-variant-numeric: tabular-nums; }
+#stats .k { color: var(--text-muted); }
+#stats .v { color: var(--text-secondary); }
+#legend { display: flex; align-items: center; gap: 5px; font-size: 9px; color: var(--text-muted); }
+#legend i {
+  width: 10px; height: 10px; border-radius: 2px; display: block;
+  box-shadow: inset 0 0 0 1px var(--cell-stroke);
+}
+
+/* ---------- TOOLTIP ---------------------------------------- */
+#tip {
+  position: absolute; z-index: 20;
+  pointer-events: none;
+  opacity: 0; visibility: hidden;
+  transition: opacity 100ms ease-out;
+  background: var(--tooltip-bg);
+  border: 1px solid var(--tooltip-border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 11px; line-height: 14px; white-space: nowrap;
+  color: #E6E9EF;
+  box-shadow: var(--shadow);
+}
+[data-theme="light"] #tip { color: #FFFFFF; }
+#tip.on { opacity: 1; visibility: visible; }
+#tip .val { font-weight: 600; }
+#tip .dim { color: #9AA3B2; }
+[data-theme="light"] #tip .dim { color: #B9C0C8; }
+#tip::after {
+  content: ""; position: absolute; left: var(--arrow, 50%);
+  margin-left: -4px; border: 4px solid transparent;
+}
+#tip[data-side="above"]::after { top: 100%; border-top-color: var(--tooltip-border); }
+#tip[data-side="below"]::after { bottom: 100%; border-bottom-color: var(--tooltip-border); }
+
+/* ---------- EMPTY STATES ----------------------------------- */
+#empty { display: none; }
+#panel[data-state="unconfigured"] #header,
+#panel[data-state="unconfigured"] #chips,
+#panel[data-state="unconfigured"] #gridblock,
+#panel[data-state="unconfigured"] #footer { display: none; }
+#panel[data-state="unconfigured"] #empty { display: block; }
+#panel[data-state="unconfigured"] { height: 220px; }
+
+#empty .title { font-size: 13px; line-height: 15px; font-weight: 600; color: var(--text-primary); }
+#empty .body  { font-size: 11px; line-height: 16px; color: var(--text-secondary); margin-top: 6px; }
+#empty .path  { color: var(--text-primary); }
+#empty pre {
+  margin: 8px 0 0; padding: 7px 9px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+  font: inherit; font-size: 10px; line-height: 14px; color: var(--text-muted);
+  white-space: pre;
+  width: max-content;            /* hug the sample, don't span the panel */
+}
+#empty .row { display: flex; gap: 8px; margin-top: 12px; }
+#empty button {
+  font: inherit; font-size: 11px; font-weight: 600;
+  height: 28px; padding: 0 12px; border-radius: 6px; cursor: pointer;
+  background: var(--accent); color: var(--on-accent); border: none;
+}
+#empty button.ghost {
+  background: var(--surface); color: var(--text-primary); border: 1px solid var(--border); font-weight: 500;
+}
+#empty button:hover { background: var(--accent-hover); }
+#empty button.ghost:hover { background: var(--surface-hover); }
+
+/* zero-history hint replaces the stats string */
+#stats.zero { color: var(--text-muted); }
+</style>
+</head>
+<body>
+<div id="stage">
+
+  <!-- ==================== THE PANEL ==================== -->
+  <div id="panel" data-theme="dark" data-state="normal">
+
+    <div id="header">
+      <div id="hdr-left">
+        <div id="hdr-name">water</div>
+        <div id="hdr-today">
+          <span>Today <span class="num" id="today-count">0</span><span id="today-goal"></span></span>
+          <span id="meter"><i></i></span>
+        </div>
+      </div>
+      <div id="hdr-right">
+        <span id="hint">+ key</span>
+        <button id="plus" title="Increment today (+ key)">+1</button>
+      </div>
+    </div>
+
+    <div id="chips" role="tablist" aria-label="Habits"></div>
+
+    <div id="gridblock">
+      <div id="weekdays">
+        <span></span><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span>
+      </div>
+      <div id="gridcol">
+        <div id="months"></div>
+        <div id="grid" tabindex="0" role="grid" aria-label="Habit history, last 53 weeks"></div>
+      </div>
+    </div>
+
+    <div id="footer">
+      <div id="stats"></div>
+      <div id="legend">
+        <span>Less</span>
+        <i style="background:var(--l0)"></i>
+        <i style="background:var(--l1)"></i>
+        <i style="background:var(--l2)"></i>
+        <i style="background:var(--l3)"></i>
+        <i style="background:var(--l4)"></i>
+        <span>More</span>
+      </div>
+    </div>
+
+    <div id="empty">
+      <div class="title">No habit file found</div>
+      <div class="body">
+        Expected at <span class="path">~/Documents/Obsidian/Vault/habits.md</span><br>
+        Create it, or point HabitGrid at an existing note.
+      </div>
+      <pre>- water (goal: 8)
+- read
+
+## 2026-08-21
+water: 6</pre>
+      <div class="row">
+        <button id="e-create">Create file</button>
+        <button class="ghost" id="e-choose">Choose file…</button>
+      </div>
+    </div>
+
+    <div id="tip" data-side="above"></div>
+  </div>
+
+  <!-- ============ PROP CONTROLS (not part of the design) ============ -->
+  <div class="propbar">
+    <b>prop controls</b> — not part of the design ·
+    <button id="t-theme">theme: dark</button>
+    <button id="s-normal"  aria-pressed="true">normal</button>
+    <button id="s-zero"    aria-pressed="false">zero-history</button>
+    <button id="s-unconf"  aria-pressed="false">unconfigured</button>
+    <span>· grid: click chips, hover cells, press <b>+</b>, arrow-key the grid</span>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+/* ============================================================
+   1. GEOMETRY
+   ============================================================ */
+const CELL = 11, GAP = 3, PITCH = CELL + GAP, WEEKS = 53;
+
+/* ============================================================
+   2. DATES
+   ============================================================ */
+const DAY = 86400000;
+const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const DOW = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+
+function midnight(d){ const x = new Date(d); x.setHours(0,0,0,0); return x; }
+/* calendar arithmetic, NOT ms arithmetic — ms += 86400000 slips a day across a
+   DST boundary and shears the whole grid by one row. QML: use Qt's date API. */
+function addDays(d,n){ const x = midnight(d); x.setDate(x.getDate()+n); return x; }
+/* "Tue, Aug 12 2026" */
+function fmt(d){ return DOW[d.getDay()]+", "+MON[d.getMonth()]+" "+d.getDate()+" "+d.getFullYear(); }
+
+const TODAY       = midnight(new Date());
+const WEEK_START  = addDays(TODAY, -TODAY.getDay());          // Sunday of current week
+const WINDOW_START= addDays(WEEK_START, -(WEEKS-1)*7);        // Sunday, 52 weeks earlier
+const N_DAYS      = WEEKS * 7;                                // 371 slots
+const TODAY_IDX   = (WEEKS-1)*7 + TODAY.getDay();             // exact, DST-proof
+
+/* ============================================================
+   3. SAMPLE DATA — deterministic, plausibly patterned
+   ============================================================ */
+function mulberry32(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
+
+function build(seed, fn){
+  const r = mulberry32(seed), out = new Array(N_DAYS).fill(0);
+  let prev = 0;
+  for (let i=0;i<N_DAYS;i++){
+    if (i > TODAY_IDX) { out[i] = null; continue; }   // future: no cell
+    const d = addDays(WINDOW_START, i);
+    out[i] = Math.max(0, fn(i, d.getDay(), r, prev, i/N_DAYS));
+    prev = out[i];
+  }
+  return out;
+}
+
+const HABITS = [
+  { id:"water", name:"water", goal:8,
+    counts: build(1337, (i,dow,r,prev,t)=>{
+      if (i>=150 && i<=157) return 0;                       // travel week
+      const base = (dow===0||dow===6) ? 3 : 5;
+      let v = base + Math.floor(r()*5);                     // wk 5..9, wknd 3..7
+      if (r() < 0.12) v -= 3;                               // an off day
+      v = Math.round(v * (0.58 + 0.42*t));                  // habit builds over the year
+      if (r() < 0.09) v = 0;                                // plain miss
+      return Math.max(0, v);
+    })},
+
+  { id:"read", name:"read", goal:null,
+    counts: build(4242, (i,dow,r,prev)=>{
+      if (i>=201 && i<=214) return 0;                       // dry spell
+      const p = prev>0 ? 0.80 : 0.44;
+      if (r() > p) return 0;
+      return r() < 0.12 ? 2 : 1;
+    })},
+
+  { id:"pushups", name:"pushups", goal:30,
+    counts: build(90210, (i,dow,r,prev,t)=>{
+      const isDay = (dow===1||dow===3||dow===5) || (dow===6 && r()<0.18);
+      if (!isDay) return 0;
+      if (r() < 0.15) return 0;                             // skipped session
+      return Math.round(18 + 24*t + (r()*8-4));             // ramps 18 -> 42
+    })},
+
+  { id:"meditate", name:"meditate", goal:2,
+    counts: build(555, (i,dow,r,prev,t)=>{
+      if (i>=188 && i<=209) return 0;                       // 3-week lapse
+      const p = 0.33 + 0.42*t;
+      if (r() > p) return 0;
+      return r() < 0.40 ? 2 : 1;
+    })},
+];
+
+/* Reference value for goal-less habits = p75 of nonzero counts, min 1.
+   p75, not max/p90: for a near-binary habit ("read") p75 == 1, so a normal
+   day is level 4 instead of a washed-out level 2. For a variable habit it
+   still leaves headroom below the top of the distribution. */
+function p75ref(counts){
+  const nz = counts.filter(c => c !== null && c > 0).sort((a,b)=>a-b);
+  if (!nz.length) return 1;
+  return Math.max(1, nz[Math.min(nz.length-1, Math.floor(nz.length*0.75))]);
+}
+HABITS.forEach(h => { h.ref = h.goal !== null ? h.goal : p75ref(h.counts); });
+
+/* ============================================================
+   4. LEVEL MAPPING  count -> 0..4
+   ============================================================ */
+function level(count, h){
+  if (!count) return 0;
+  const r = count / h.ref;
+  if (r >= 1.00) return 4;
+  if (r >= 0.67) return 3;
+  if (r >= 0.34) return 2;
+  return 1;
+}
+
+/* ============================================================
+   5. STATS
+   ============================================================ */
+function stats(h){
+  let total = 0, best = 0, run = 0;
+  for (let i=0;i<=TODAY_IDX;i++){
+    const c = getCount(h, i);
+    total += c;
+    if (c > 0) { run++; if (run > best) best = run; } else run = 0;
+  }
+  let cur = 0, i = TODAY_IDX;
+  if (!(getCount(h,i) > 0)) i--;               // today not logged yet -> streak to yesterday
+  while (i >= 0 && getCount(h,i) > 0) { cur++; i--; }
+  return { total, best, cur, any: total > 0 };
+}
+
+/* ============================================================
+   6. RENDER
+   ============================================================ */
+const $ = s => document.querySelector(s);
+const panel = $("#panel"), grid = $("#grid"), tip = $("#tip");
+let sel = 0, kbIdx = -1, zeroMode = false, zeroAdd = {};
+
+function habit(){ return HABITS[sel]; }
+/* single accessor so the zero-history demo never mutates the sample data */
+function getCount(h, i){
+  if (zeroMode) return (i === TODAY_IDX) ? (zeroAdd[h.id] || 0) : 0;
+  return h.counts[i] || 0;
+}
+function count(i){ return getCount(habit(), i); }
+
+/* --- chips --- */
+function renderChips(){
+  const box = $("#chips");
+  box.textContent = "";
+  HABITS.forEach((h, n) => {
+    const b = document.createElement("button");
+    b.className = "chip";
+    b.setAttribute("role","tab");
+    b.setAttribute("aria-selected", n === sel ? "true" : "false");
+    b.tabIndex = n === sel ? 0 : -1;
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    const todayLvl = level(getCount(h, TODAY_IDX), h);
+    if (todayLvl) dot.style.background = "var(--l"+todayLvl+")";
+    const lbl = document.createElement("span");
+    lbl.textContent = h.name;                        // untrusted data -> textContent
+    b.append(dot, lbl);
+    b.onclick = () => { sel = n; kbIdx = -1; hideTip(); renderAll(); };
+    b.onkeydown = e => {
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        sel = (sel + (e.key === "ArrowRight" ? 1 : HABITS.length-1)) % HABITS.length;
+        renderAll(); $("#chips").children[sel].focus();
+      }
+    };
+    box.appendChild(b);
+  });
+}
+
+/* --- month labels --- */
+function renderMonths(){
+  const box = $("#months");
+  box.textContent = "";
+  let last = -99;
+  for (let c=0;c<WEEKS;c++){
+    const ws = addDays(WINDOW_START, c*7);
+    if (ws.getDate() <= 7 && c - last >= 3 && c <= WEEKS-3){
+      const s = document.createElement("span");
+      s.style.left = (c*PITCH)+"px";
+      s.textContent = MON[ws.getMonth()];
+      box.appendChild(s);
+      last = c;
+    }
+  }
+}
+
+/* --- grid --- */
+let cells = [];
+function renderGrid(){
+  grid.textContent = "";
+  cells = [];
+  for (let c=0;c<WEEKS;c++){
+    const col = document.createElement("div");
+    col.className = "week";
+    for (let r=0;r<7;r++){
+      const i = c*7 + r;
+      const el = document.createElement("div");
+      el.className = "cell";
+      el.dataset.i = i;
+      if (i > TODAY_IDX) el.classList.add("future");
+      else {
+        const lv = level(count(i), habit());
+        if (lv) el.classList.add("l"+lv);
+        if (i === TODAY_IDX) el.classList.add("today","clickable");
+      }
+      col.appendChild(el);
+      cells[i] = el;
+    }
+    grid.appendChild(col);
+  }
+}
+
+/* --- header + footer --- */
+function renderHeader(){
+  const h = habit(), c = count(TODAY_IDX);
+  $("#hdr-name").textContent = h.name;
+  $("#today-count").textContent = c;
+  $("#today-goal").textContent = h.goal !== null ? " / " + h.goal : "";
+  const meter = $("#meter");
+  if (h.goal === null) { meter.style.display = "none"; }
+  else {
+    meter.style.display = "";
+    const lv = level(c, h);
+    meter.firstElementChild.style.width = Math.min(100, (c / h.goal) * 100) + "%";
+    meter.firstElementChild.style.background = lv ? "var(--l"+lv+")" : "transparent";
+  }
+}
+
+function renderFooter(){
+  const h = habit(), s = stats(h);
+  const el = $("#stats");
+  el.textContent = "";
+  if (!s.any) {
+    el.className = "zero";
+    el.textContent = "No entries yet — press +1 to start.";
+    return;
+  }
+  el.className = "";
+  const parts = [["Streak", s.cur+"d"], ["Best", s.best+"d"], ["Total", s.total.toLocaleString()]];
+  parts.forEach(([k,v], n) => {
+    if (n) el.append(document.createTextNode("  ·  "));
+    const a = document.createElement("span"); a.className = "k"; a.textContent = k + " ";
+    const b = document.createElement("span"); b.className = "v"; b.textContent = v;
+    el.append(a,b);
+  });
+}
+
+function renderAll(){ renderChips(); renderMonths(); renderGrid(); renderHeader(); renderFooter(); }
+
+/* ============================================================
+   7. TOOLTIP
+   ============================================================ */
+let showT = null, hideT = null, visible = false;
+
+function tipText(i){
+  const h = habit(), c = count(i), d = addDays(WINDOW_START, i);
+  tip.textContent = "";
+  const v = document.createElement("span"); v.className = "val";
+  v.textContent = c > 0 ? (c + " × " + h.name) : ("No " + h.name);
+  const s = document.createElement("span"); s.className = "dim";
+  s.textContent = " · " + fmt(d);
+  tip.append(v, s);
+}
+
+function placeTip(i){
+  const c = cells[i], pr = panel.getBoundingClientRect(), cr = c.getBoundingClientRect();
+  const cx = cr.left - pr.left + CELL/2;
+  const cy = cr.top  - pr.top;
+  tip.style.left = "0px"; tip.style.top = "0px";        // measure unclamped
+  const w = tip.offsetWidth, hgt = tip.offsetHeight;
+  let x = cx - w/2;
+  x = Math.max(6, Math.min(x, pr.width - w - 6));       // clamp inside the panel
+  const above = cy - hgt - 6 >= 4;
+  tip.dataset.side = above ? "above" : "below";
+  tip.style.left = x + "px";
+  tip.style.top  = (above ? cy - hgt - 6 : cy + CELL + 6) + "px";
+  tip.style.setProperty("--arrow", (cx - x) + "px");
+}
+
+function showTip(i, instant){
+  clearTimeout(hideT); clearTimeout(showT);
+  const go = () => { tipText(i); placeTip(i); tip.classList.add("on"); visible = true; };
+  if (visible || instant) go(); else showT = setTimeout(go, 150);
+}
+function hideTip(){
+  clearTimeout(showT);
+  hideT = setTimeout(() => { tip.classList.remove("on"); visible = false; }, 80);
+}
+
+let hovIdx = -1;
+grid.addEventListener("pointermove", e => {
+  const el = e.target.closest(".cell");
+  const i = (el && !el.classList.contains("future")) ? +el.dataset.i : -1;
+  if (i === hovIdx) return;
+  if (hovIdx >= 0 && cells[hovIdx]) cells[hovIdx].classList.remove("hov");
+  hovIdx = i;
+  if (i < 0) { hideTip(); return; }
+  cells[i].classList.add("hov");
+  showTip(i);
+});
+grid.addEventListener("pointerleave", () => {
+  if (hovIdx >= 0 && cells[hovIdx]) cells[hovIdx].classList.remove("hov");
+  hovIdx = -1; hideTip();
+});
+
+/* ============================================================
+   8. INCREMENT
+   ============================================================ */
+function bump(delta){
+  const h = habit();
+  const cur = getCount(h, TODAY_IDX);
+  const next = Math.max(0, cur + delta);
+  if (next === cur) return;                       // already at floor 0
+  if (zeroMode) zeroAdd[h.id] = next; else h.counts[TODAY_IDX] = next;
+  renderAll();
+  const el = cells[TODAY_IDX];
+  el.classList.add("bump");
+  setTimeout(() => el.classList.remove("bump"), 120);
+  if (visible && hovIdx === TODAY_IDX) showTip(TODAY_IDX, true);
+}
+
+$("#plus").onclick = () => bump(+1);
+grid.addEventListener("click", e => {
+  const el = e.target.closest(".cell");
+  if (el && +el.dataset.i === TODAY_IDX) bump(+1);
+});
+grid.addEventListener("contextmenu", e => {
+  const el = e.target.closest(".cell");
+  if (el && +el.dataset.i === TODAY_IDX) { e.preventDefault(); bump(-1); }
+});
+
+/* ============================================================
+   9. KEYBOARD
+   ============================================================ */
+function moveKb(delta){
+  const prev = kbIdx;
+  let n = (kbIdx < 0 ? TODAY_IDX : kbIdx) + delta;
+  n = Math.max(0, Math.min(TODAY_IDX, n));
+  kbIdx = n;
+  if (prev >= 0 && cells[prev]) cells[prev].classList.remove("kb");
+  cells[kbIdx].classList.add("kb");
+  showTip(kbIdx, true);
+}
+grid.addEventListener("keydown", e => {
+  const map = { ArrowLeft:-7, ArrowRight:+7, ArrowUp:-1, ArrowDown:+1, PageUp:-28, PageDown:+28 };
+  if (e.key in map) { e.preventDefault(); moveKb(map[e.key]); }
+  else if (e.key === "Home") { e.preventDefault(); kbIdx = 0; moveKb(0); }
+  else if (e.key === "End")  { e.preventDefault(); kbIdx = TODAY_IDX; moveKb(0); }
+  else if ((e.key === "Enter" || e.key === " ") && kbIdx === TODAY_IDX) { e.preventDefault(); bump(+1); }
+});
+grid.addEventListener("blur", () => {
+  if (kbIdx >= 0 && cells[kbIdx]) cells[kbIdx].classList.remove("kb");
+  kbIdx = -1; hideTip();
+});
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "BUTTON" && e.key === " ") return;
+  if (e.key === "+" || e.key === "=") { e.preventDefault(); bump(+1); }
+  else if (e.key === "-" || e.key === "_") { e.preventDefault(); bump(-1); }
+  else if (e.key === "]") { sel = (sel+1)%HABITS.length; renderAll(); }
+  else if (e.key === "[") { sel = (sel+HABITS.length-1)%HABITS.length; renderAll(); }
+  else if (/^[1-9]$/.test(e.key) && +e.key <= HABITS.length) { sel = +e.key-1; renderAll(); }
+});
+
+/* ============================================================
+   10. PROP CONTROLS (not part of the design)
+   ============================================================ */
+$("#t-theme").onclick = e => {
+  const dark = panel.dataset.theme === "dark";
+  panel.dataset.theme = dark ? "light" : "dark";
+  document.body.classList.toggle("lightpage", dark);
+  e.target.textContent = "theme: " + panel.dataset.theme;
+};
+function setState(s, btn){
+  ["s-normal","s-zero","s-unconf"].forEach(id => $("#"+id).setAttribute("aria-pressed","false"));
+  btn.setAttribute("aria-pressed","true");
+  zeroMode = (s === "zero"); zeroAdd = {};
+  panel.dataset.state = (s === "unconf") ? "unconfigured" : "normal";
+  hideTip(); renderAll();
+}
+$("#s-normal").onclick = e => setState("normal", e.target);
+$("#s-zero").onclick   = e => setState("zero",   e.target);
+$("#s-unconf").onclick = e => setState("unconf", e.target);
+
+/* deep-link for previewing a variant: #read  #light  #zero  #unconf  (comma-joined) */
+location.hash.slice(1).split(",").filter(Boolean).forEach(p => {
+  if (p === "light") { panel.dataset.theme = "light"; document.body.classList.add("lightpage"); $("#t-theme").textContent = "theme: light"; }
+  else if (p === "zero")   setState("zero",   $("#s-zero"));
+  else if (p === "unconf") setState("unconf", $("#s-unconf"));
+  else { const n = HABITS.findIndex(x => x.id === p); if (n >= 0) sel = n; }
+});
+
+renderAll();
+</script>
+</body>
+</html>

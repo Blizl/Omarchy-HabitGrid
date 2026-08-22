@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""A read-only HabitGrid backend: your GitHub contribution graph.
+
+Point the plugin at this and the same panel that tracks your habits shows the
+commit graph instead. It implements the HabitGrid backend contract (see the
+plugin README, "Writing your own backend"):
+
+    habitgrid-github-contributions list
+        -> {"canIncrement": false, "habits": [{"name": "contributions", ...}]}
+    habitgrid-github-contributions increment <name>
+        -> refuses: nobody can make a commit by clicking a square
+
+Configuration arrives in the environment, as the contract specifies:
+
+    HABITGRID_OPT_USERNAME             the GitHub handle to read (required)
+    HABITGRID_OPT_TOKEN                optional PAT; needed only to count
+                                       private contributions (scope: read:user)
+    HABITGRID_OPT_MIN_REFRESH_SECONDS  how often we may ask GitHub (default 300)
+
+The same values can be given as --username / --token / --min-refresh when
+running this by hand.
+
+Every answer is cached. When GitHub is unreachable -- a flaky connection, a
+rate limit, a laptop on a train -- the cached calendar is served instead, so
+the panel shows slightly stale squares rather than an error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import date
+
+sys.path.insert(
+    0,
+    os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"),
+)
+
+import habitgrid_github as github  # noqa: E402  (path set up above)
+
+HABIT_NAME = "contributions"
+
+
+def main(argv: list[str]) -> int:
+    args = build_parser().parse_args(argv)
+
+    if args.command == "increment":
+        print(
+            "habitgrid-github-contributions: this backend is read-only -- "
+            "GitHub contributions cannot be added from a panel",
+            file=sys.stderr,
+        )
+        return 1
+
+    username = (args.username or os.environ.get("HABITGRID_OPT_USERNAME") or "").strip()
+    if not username:
+        print(
+            'habitgrid-github-contributions: set a username, e.g. "backends": '
+            '{"github-contributions": {"username": "octocat"}}',
+            file=sys.stderr,
+        )
+        return 1
+
+    token = (args.token or os.environ.get("HABITGRID_OPT_TOKEN") or "").strip()
+    counts = load_counts(username, token, minimum_refresh(args.min_refresh), args.year)
+
+    json.dump(
+        {
+            # Nothing here can be written back, so the panel hides its +1.
+            "canIncrement": False,
+            "habits": [
+                {
+                    "name": HABIT_NAME,
+                    # The chip says whose account; the tooltip says what the
+                    # number is ("133 × contributions on Thu, Aug 6 2026").
+                    "label": f"@{username}",
+                    # No goal: a contribution graph has no target, so the
+                    # shading scales against the user's own busiest day.
+                    "goal": None,
+                    "today": counts.get(date.today().isoformat(), 0),
+                    "history": counts,
+                }
+            ],
+        },
+        sys.stdout,
+    )
+    sys.stdout.write("\n")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="habitgrid-github-contributions", description=__doc__
+    )
+    parser.add_argument("--username", help="GitHub handle to read")
+    parser.add_argument("--token", help="personal access token (private contributions)")
+    parser.add_argument("--min-refresh", type=int, help="seconds between calls to GitHub")
+
+    commands = parser.add_subparsers(dest="command", required=True)
+    listing = commands.add_parser("list", help="print the contribution calendar as JSON")
+    listing.add_argument("--year", type=int, help="report this calendar year only")
+    increment = commands.add_parser("increment", help="not supported: this backend is read-only")
+    increment.add_argument("habit", nargs="?", help="ignored")
+    return parser
+
+
+def minimum_refresh(override: int | None) -> int:
+    if override is not None:
+        return max(0, override)
+    configured = os.environ.get("HABITGRID_OPT_MIN_REFRESH_SECONDS")
+    try:
+        return max(0, int(configured)) if configured else github.DEFAULT_MIN_REFRESH_SECONDS
+    except ValueError:
+        return github.DEFAULT_MIN_REFRESH_SECONDS
+
+
+def load_counts(username: str, token: str, min_refresh_seconds: int,
+                year: int | None = None) -> dict[str, int]:
+    """The calendar: from cache while it is fresh, from GitHub otherwise.
+
+    A failed fetch falls back to whatever is cached, however old, because a
+    panel full of last night's squares beats a panel full of nothing.
+    """
+    path = github.cache_path(username, year)
+    cached = github.read_cache(path)
+
+    if cached and github.is_fresh(cached, min_refresh_seconds):
+        return cached["counts"]
+
+    try:
+        counts = (github.fetch_with_token(username, token, year) if token
+                  else github.fetch_public(username, year))
+    except github.GitHubError as error:
+        if cached:
+            print(f"habitgrid-github-contributions: {error} (showing cached data)",
+                  file=sys.stderr)
+            return cached["counts"]
+        raise
+
+    github.write_cache(path, counts)
+    return counts
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except github.GitHubError as error:
+        print(f"habitgrid-github-contributions: {error}", file=sys.stderr)
+        sys.exit(1)
+    except OSError as error:
+        print(f"habitgrid-github-contributions: {error}", file=sys.stderr)
+        sys.exit(1)

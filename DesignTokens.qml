@@ -1,0 +1,154 @@
+import QtQuick
+import qs.Commons
+
+// Every colour and measurement in the panel, in one place.
+//
+// The themed tokens are derived from the Omarchy theme, so the panel follows
+// whatever `omarchy theme set` last did. The five contribution greens are the
+// exception: they are fixed, and only the dark/light pair is chosen from the
+// theme, because a contribution graph that is not green stops reading as one.
+//
+// Measurements are passed through Style.space() rather than used as raw
+// pixels, so the layout survives a scaled display. At scale 1 they are the
+// numbers in design/DESIGN.md.
+QtObject {
+  id: tokens
+
+  readonly property bool dark: Color.background.hslLightness < 0.5
+
+  // ---- Themed surfaces ---------------------------------------------------
+  readonly property color bg: Color.background
+  readonly property color surface: elevate(Color.background, 0.06)
+  readonly property color surfaceHover: elevate(Color.background, 0.11)
+  // Pressed sits between the plain and the hovered surface, so a press reads
+  // as "pushed back in" rather than as another hover.
+  readonly property color surfacePress: elevate(Color.background, 0.03)
+  readonly property color border: elevate(Color.background, 0.14)
+
+  // ---- Themed text -------------------------------------------------------
+  readonly property color textPrimary: Color.foreground
+  readonly property color textSecondary: alpha(Color.foreground, 0.65)
+  readonly property color textMuted: alpha(Color.foreground, 0.45)
+
+  // ---- Accent ------------------------------------------------------------
+  readonly property color accent: Color.accent
+  readonly property color accentHover: lighten(Color.accent, 0.08)
+  readonly property color accentPress: lighten(Color.accent, -0.08)
+  readonly property color accentSubtle: mix(Color.background, Color.accent, 0.16)
+  // Whatever reads on top of an accent fill, whichever way the theme leans.
+  readonly property color onAccent: Color.accent.hslLightness > 0.55 ? "#0C0E12" : "#FFFFFF"
+
+  // ---- Tooltip (Omarchy's own tooltip tokens, so it matches the rest of the
+  //      shell's tooltips rather than inventing a second look) --------------
+  readonly property color tooltipBg: Color.tooltip.background
+  readonly property color tooltipBorder: Color.tooltip.border
+  readonly property color tooltipText: Color.tooltip.text
+  readonly property color tooltipDate: alpha(Color.tooltip.text, 0.68)
+
+  // ---- The contribution palette ------------------------------------------
+  // "github" (the default) keeps the fixed greens: green means done, and the
+  // accent is already spoken for by the +1 button, the selected chip and the
+  // focus rings. "theme" derives the ramp from the accent instead, and brings
+  // two required changes with it -- see design/DESIGN.md §14.
+  property string palette: "github"
+  readonly property bool themedRamp: palette === "theme"
+
+  readonly property var githubLevels: dark
+    ? ["#161B22", "#0E4429", "#006D32", "#26A641", "#39D353"]
+    : ["#EBEDF0", "#9BE9A8", "#40C463", "#30A14E", "#216E39"]
+
+  readonly property var levels: themedRamp ? themedRampColors() : githubLevels
+
+  // An explicit lightness spine with a chroma floor. Qt.lighter()/darker()
+  // scale HSV value and clip on saturated or near-black accents, which makes
+  // the ramp non-monotone on real themes; this cannot.
+  function themedRampColors() {
+    var accent = Color.accent
+    var hue = accent.hslHue
+    var saturation = Math.min(0.95, Math.max(accent.hslSaturation, dark ? 0.55 : 0.45))
+    var low = dark ? 0.18 : 0.78 // level 1
+    var high = dark ? 0.62 : 0.32 // level 4
+
+    var ramp = [mix(Color.background, Color.foreground, dark ? 0.06 : 0.08)]
+    for (var step = 0; step < 4; step++) {
+      ramp.push(Qt.hsla(hue, saturation, low + (high - low) * step / 3, 1))
+    }
+    return ramp
+  }
+
+  // ---- Controls that have to move out of the ramp's way ------------------
+  // In theme mode the grid is already accent-coloured, so the focus ring and
+  // the panel's primary action stop being distinguishable unless they change.
+  readonly property color focusRing: themedRamp ? textPrimary : accent
+  readonly property color buttonFill: themedRamp ? textPrimary : accent
+  readonly property color buttonFillHover: themedRamp ? elevate(textPrimary, -0.08) : accentHover
+  readonly property color buttonFillPress: themedRamp ? elevate(textPrimary, -0.14) : accentPress
+  readonly property color buttonLabel: themedRamp ? bg : onAccent
+
+  readonly property color cellStroke: dark ? Qt.rgba(1, 1, 1, 0.045)
+                                           : Qt.rgba(27 / 255, 31 / 255, 35 / 255, 0.06)
+  readonly property color cellStrokeHover: dark ? Qt.rgba(230 / 255, 233 / 255, 239 / 255, 0.55)
+                                                : Qt.rgba(31 / 255, 35 / 255, 40 / 255, 0.45)
+
+  // ---- Measurements ------------------------------------------------------
+  readonly property int cell: Style.space(11)
+  readonly property int gap: Style.space(3)
+  readonly property int pitch: cell + gap
+  readonly property int cellRadius: Style.space(2)
+  readonly property int weekdayLane: Style.space(28)
+  readonly property int laneGap: Style.space(9)
+  readonly property int monthStrip: Style.space(14)
+  readonly property int monthGap: Style.space(4)
+  readonly property int controlRadius: Style.space(6)
+  readonly property int chipHeight: Style.space(26)
+  readonly property int buttonHeight: Style.space(30)
+  readonly property int maxWeeks: 53
+  readonly property int minWeeks: 26
+
+  // ---- Type sizes, mapped onto Omarchy's scale ---------------------------
+  readonly property string fontFamily: Style.font.family
+  readonly property int fontHeading: Style.font.subtitle // 13: habit name
+  readonly property int fontButton: Style.font.body // 12: the +1 label
+  readonly property int fontBody: Style.font.bodySmall // 11: chips, tooltip
+  readonly property int fontStats: Style.font.caption // 10: the stats line
+  readonly property int fontTiny: Math.max(8, Style.font.caption - 1) // 9
+
+  // Motion, in milliseconds. Nothing in the panel animates for longer.
+  readonly property int quick: 120
+  readonly property int tooltipFade: 100
+  readonly property int meterSlide: 140
+
+  // ---- Helpers -----------------------------------------------------------
+
+  // Move a colour away from the background: lighter on a dark theme, darker on
+  // a light one. The spec's "background, +6% lightness" means "6% further from
+  // the background", which is downwards on a white theme.
+  function elevate(base, amount) {
+    return lighten(base, dark ? amount : -amount)
+  }
+
+  // Literally lighter (or darker, for a negative amount).
+  function lighten(base, amount) {
+    return Qt.hsla(base.hslHue, base.hslSaturation,
+                   clamp01(base.hslLightness + amount), base.a)
+  }
+
+  function mix(from, to, ratio) {
+    return Qt.rgba(from.r + (to.r - from.r) * ratio,
+                   from.g + (to.g - from.g) * ratio,
+                   from.b + (to.b - from.b) * ratio,
+                   1)
+  }
+
+  function alpha(base, opacity) {
+    return Qt.rgba(base.r, base.g, base.b, opacity)
+  }
+
+  function levelColor(level) {
+    return levels[Math.max(0, Math.min(levels.length - 1, level))]
+  }
+
+  function clamp01(value) {
+    return Math.max(0, Math.min(1, value))
+  }
+}

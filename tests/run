@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+#
+# tests/run - the whole HabitGrid plugin test suite, headless.
+#
+#   ./tests/run            run every suite
+#   ./tests/run config     run only the suites whose name contains "config"
+#
+# Python suites cover the libraries, shell suites drive the two CLIs the way
+# the panel does. Nothing here needs a compositor, a display, or the user's
+# real habit file.
+
+set -uo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+FILTER="${1:-}"
+
+suites_passed=0
+suites_failed=0
+checks_total=0
+failed_names=()
+
+printf '========================================================\n'
+printf '            HabitGrid plugin test suite                 \n'
+printf '========================================================\n'
+
+for suite in "$ROOT"/tests/*_test.py "$ROOT"/tests/*_test.sh; do
+  [[ -f "$suite" ]] || continue
+  name="${suite#"$ROOT"/}"
+  [[ -z "$FILTER" || "$name" == *"$FILTER"* ]] || continue
+
+  case "$suite" in
+    *.py) runner=(python3) ;;
+    *) runner=(bash) ;;
+  esac
+
+  printf '\n==> %s\n' "$name"
+  output="$("${runner[@]}" "$suite" 2>&1)"
+  status=$?
+  printf '%s\n' "$output"
+
+  # Every suite ends with `# checks: N`, so the totals below are real
+  # assertions rather than a count of files.
+  checks="$(printf '%s\n' "$output" | sed -n 's/^# checks: \([0-9]*\)$/\1/p' | tail -1)"
+  checks_total=$((checks_total + ${checks:-0}))
+
+  if [[ $status -eq 0 ]]; then
+    suites_passed=$((suites_passed + 1))
+  else
+    suites_failed=$((suites_failed + 1))
+    failed_names+=("$name")
+  fi
+done
+
+printf '\n========================================================\n'
+printf 'Suites: %d passed, %d failed    Checks: %d\n' \
+  "$suites_passed" "$suites_failed" "$checks_total"
+printf '========================================================\n'
+
+if ((suites_failed > 0)); then
+  for name in "${failed_names[@]}"; do
+    printf 'FAILED: %s\n' "$name" >&2
+  done
+  exit 1
+fi
+
+printf 'All suites passed.\n'
