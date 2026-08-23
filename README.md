@@ -45,19 +45,39 @@ be active at once, and writing a third of your own is
 ## Install
 
 ```sh
-git clone <this-repo> ~/.config/omarchy/plugins/vliang.habitgrid
-~/.config/omarchy/plugins/vliang.habitgrid/install.sh
-omarchy plugin enable vliang.habitgrid center
+omarchy plugin add https://github.com/Blizl/Omarchy-HabitGrid --enable && ~/.config/omarchy/plugins/vliang.habitgrid/bin/setup
 ```
 
-`install.sh` writes a default config, binds `Super+Shift+H`, and validates the
-plugin. It is safe to re-run: it rewrites its own keybinding block rather than
-appending a second one, and never touches a config you already have.
+`omarchy plugin add` fetches the plugin and `--enable` puts it on the bar.
+`bin/setup` then does the two things a plugin is not allowed to do for itself:
+write a first-run config and bind `Super+Shift+H`. Both halves are safe to
+re-run — an existing config is kept, and the keybinding block is rewritten in
+place rather than appended a second time.
 
 | Flag | Effect |
 |---|---|
-| `--skip-keybindings` | install without touching your Hyprland config |
-| `--override-keybindings` | take `Super+Shift+H` even if something else owns it |
+| `bin/setup --skip-keybindings` | set up without touching your Hyprland config |
+| `bin/setup --override-keybindings` | take `Super+Shift+H` even if something else owns it |
+
+**What it touches.** No files outside
+`~/.config/omarchy/plugins/vliang.habitgrid`, `~/.config/habitgrid`,
+`~/.cache/habitgrid`, the habit file you point it at, and — only with your
+consent — `~/.config/hypr/bindings.lua` are modified. Nothing runs in the
+background and nothing phones home.
+
+<details>
+<summary>From a clone, if you would rather hack on it</summary>
+
+```sh
+git clone https://github.com/Blizl/Omarchy-HabitGrid ~/src/habitgrid
+~/src/habitgrid/install.sh
+omarchy plugin enable vliang.habitgrid center
+```
+
+`install.sh` copies the checkout into the plugins directory, deletes files an
+older version left behind, and then runs `bin/setup` for you — same flags,
+same result.
+</details>
 
 `./uninstall.sh` removes the plugin and the binding; `./uninstall.sh
 --keybinding-only` removes just the binding. Neither touches your habit file.
@@ -501,6 +521,7 @@ streak.
 | `ContributionGraph.qml` | The graph. Draws a finished model — no dates, no goals, no habit-file knowledge. |
 | `DesignTokens.qml` | Every colour and measurement, themed or fixed, in one place. |
 | `bin/habitgrid` | Front-end: config, backend resolution, streaks and levels. All the QML ever runs. |
+| `bin/setup` | Post-install: a first-run config and the keybinding. What `omarchy plugin add` cannot do for us. |
 | `bin/habitgrid-obsidian-markdown` | Default backend: one markdown file in a vault. |
 | `bin/habitgrid-github-contributions` | Read-only backend: a GitHub contribution calendar. |
 | `lib/` | The logic behind those: config, display maths, markdown, GitHub, keybindings. |

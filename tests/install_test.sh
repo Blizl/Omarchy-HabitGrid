@@ -38,6 +38,15 @@ pass "the plugin is copied into place"
 [[ -x "$HABITGRID_PLUGIN_DIR/bin/habitgrid-obsidian-markdown" ]] || fail "the backend should be executable"
 pass "the installed CLIs are executable"
 
+# install.sh copies, bin/setup makes runnable: a backend that lost its execute
+# bit on the way leaves a panel that can only show errors.
+for backend in obsidian-markdown github-contributions; do
+  [[ -x "$HABITGRID_PLUGIN_DIR/bin/habitgrid-$backend" ]] \
+    || fail "bin/habitgrid-$backend should be installed and executable"
+done
+[[ -x "$HABITGRID_PLUGIN_DIR/bin/setup" ]] || fail "bin/setup should be executable"
+pass "every bundled backend is installed and executable"
+
 assert_eq "$(find "$HABITGRID_PLUGIN_DIR" -type l | wc -l)" "0"
 pass "the installed folder has no symlinks for the validator to reject"
 

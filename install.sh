@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 #
-# Install HabitGrid into the Omarchy shell.
+# Install HabitGrid into the Omarchy shell from a clone of this repo.
 #
-# Run it as often as you like: it copies the current source over whatever is
-# already installed, removes files the plugin no longer ships, leaves an
-# existing config alone, and rewrites its keybinding block rather than
-# appending a second one.
+# The short way is `omarchy plugin add` plus `bin/setup` (see the README); this
+# is the manual road for a checkout you want to hack on. It copies the current
+# source over whatever is already installed, removes files the plugin no longer
+# ships, and then runs `bin/setup` for the config and the keybinding.
+#
+# Run it as often as you like: an existing config is kept, and the keybinding
+# block is rewritten rather than appended a second time.
 #
 #   ./install.sh                     install, with the Super+Shift+H binding
 #   ./install.sh --skip-keybindings  install without touching Hyprland config
@@ -33,7 +36,7 @@ for argument in "$@"; do
     --skip-keybindings) skip_keybindings=true ;;
     --override-keybindings) override_keybindings=true ;;
     -h | --help)
-      sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -43,12 +46,8 @@ for argument in "$@"; do
   esac
 done
 
-source "$SOURCE_DIR/lib/keybindings.sh"
-
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 plugin_dir="${HABITGRID_PLUGIN_DIR:-$config_home/omarchy/plugins/$PLUGIN_ID}"
-config_dir="${HABITGRID_CONFIG_DIR:-$config_home/habitgrid}"
-config_file="$config_dir/config.json"
 
 # ---------------------------------------------------------------------------
 # 1. The plugin itself
@@ -79,81 +78,13 @@ else
   find "$plugin_dir" -mindepth 1 -type d -empty -delete
 fi
 
-chmod +x -- \
-  "$plugin_dir/bin/habitgrid" \
-  "$plugin_dir/bin/habitgrid-obsidian-markdown" \
-  "$plugin_dir/install.sh" \
-  "$plugin_dir/uninstall.sh" \
-  "$plugin_dir/tests/run" \
-  "$plugin_dir/tests/fixtures/fake-backend"
-
 # ---------------------------------------------------------------------------
-# 2. A first-run config, written only when there is nothing to preserve
+# 2. Everything after the copy is the same work `omarchy plugin add` leaves to
+#    bin/setup: executables, a first-run config, the keybinding, validation.
 # ---------------------------------------------------------------------------
-if [[ -f "$config_file" ]]; then
-  echo "Keeping existing config at $config_file"
-else
-  mkdir -p -- "$config_dir"
-  cat >"$config_file" <<'JSON'
-{
-  "backend": "obsidian-markdown",
-  "backends": {
-    "obsidian-markdown": {
-      "file": "~/Obsidian/2026_Notes_Sync/Habits.md"
-    }
-  },
-  "palette": "github",
-  "sync": {
-    "pullIntervalSeconds": 30,
-    "pushMode": "immediate"
-  }
-}
-JSON
-  echo "Wrote a default config to $config_file"
-fi
+setup_arguments=()
+[[ "$skip_keybindings" == true ]] && setup_arguments+=(--skip-keybindings)
+[[ "$override_keybindings" == true ]] && setup_arguments+=(--override-keybindings)
 
-# ---------------------------------------------------------------------------
-# 3. The keybinding
-# ---------------------------------------------------------------------------
-bindings_file="$(keybindings_file)"
-
-if [[ "$skip_keybindings" == true ]]; then
-  echo "Skipping the keybinding (--skip-keybindings)."
-elif ! keybindings_supported "$bindings_file"; then
-  echo "No Hyprland config directory, so no keybinding was added."
-else
-  conflict="$(keybinding_conflict "$bindings_file" || true)"
-  if [[ -n "$conflict" && "$override_keybindings" != true ]]; then
-    echo "NOT binding $KEYBIND_KEYS: it is already taken by $conflict."
-    echo "Re-run with --override-keybindings to take it anyway, or add your own:"
-    echo "  o.bind(\"<your keys>\", \"$KEYBIND_DESCRIPTION\", \"$KEYBIND_COMMAND\")"
-  else
-    if [[ -n "$conflict" ]]; then
-      echo "Taking $KEYBIND_KEYS from $conflict (--override-keybindings)."
-    fi
-    keybindings_install "$bindings_file" "$override_keybindings"
-    keybindings_reload
-    echo "Bound $KEYBIND_KEYS to HabitGrid in $bindings_file."
-    echo "  Remove it any time with ./uninstall.sh --keybinding-only,"
-    echo "  or by deleting the marked block from that file."
-  fi
-fi
-
-# ---------------------------------------------------------------------------
-# 4. Tell the shell about it
-# ---------------------------------------------------------------------------
-if command -v omarchy >/dev/null 2>&1; then
-  omarchy plugin validate "$plugin_dir"
-fi
-
-cat <<EOF
-
-Installed. To put it on the bar:
-
-  omarchy plugin enable $PLUGIN_ID center
-
-The shell reloads plugins by itself when files under
-~/.config/omarchy/plugins/ change; force it with:
-
-  omarchy-shell shell rescanPlugins
-EOF
+chmod +x -- "$plugin_dir/bin/setup"
+"$plugin_dir/bin/setup" ${setup_arguments+"${setup_arguments[@]}"}

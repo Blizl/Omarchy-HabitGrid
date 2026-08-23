@@ -72,11 +72,18 @@ symlinks="$(find "$PLUGIN_DIR" -type l | wc -l)"
 assert_eq "$symlinks" "0"
 pass "the plugin folder contains no symlinks"
 
-for executable in bin/habitgrid bin/habitgrid-obsidian-markdown install.sh uninstall.sh \
+for executable in bin/habitgrid bin/habitgrid-obsidian-markdown \
+  bin/habitgrid-github-contributions bin/setup install.sh uninstall.sh \
   tests/run tests/fixtures/fake-backend; do
   [[ -x "$PLUGIN_DIR/$executable" ]] || fail "$executable must be executable"
 done
 pass "the CLIs, installers and test entry points are executable"
+
+# The marketplace install is `omarchy plugin add` followed by this one script,
+# so a rename here breaks the line printed on omarchyplugins.com.
+assert_file_exists "$PLUGIN_DIR/bin/setup"
+assert_contains "$(cat "$PLUGIN_DIR/README.md")" "bin/setup"
+pass "the post-add setup entry point exists and is the one the README prints"
 
 # --------------------------------------------------------------------------
 # QML syntax
