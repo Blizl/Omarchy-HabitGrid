@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import qs.Commons
 
 // Every colour and measurement in the panel, in one place.
@@ -14,36 +15,98 @@ import qs.Commons
 QtObject {
   id: tokens
 
-  readonly property bool dark: Color.background.hslLightness < 0.5
+  // ---- Themed palette, with a crossfade on theme change ------------------
+  // Every colour the panel draws is a copy of the shell's Color singleton,
+  // which flips the instant `omarchy theme set` lands. One change handler
+  // (_apply) copies the new palette across in a single step, and a Behavior on
+  // each colour eases it over ~420ms -- so the whole panel (surfaces, text,
+  // accent, tooltip, and the card fill it paints for itself) crossfades from
+  // one theme to the next together, instead of jumping.
+  //
+  // VoxType's OSD wipes a diagonal band by snapshotting its own window; that
+  // can't run here, because this panel lives inside the shell's popup card
+  // whose background is drawn outside anything the plugin can capture. A
+  // crossfade needs nothing but these Behaviors and looks the same everywhere.
+  property color themeBackground: Color.background
+  property color themeForeground: Color.foreground
+  property color themeAccent: Color.accent
+  property color themeTooltipBg: Color.tooltip.background
+  property color themeTooltipBorder: Color.tooltip.border
+  property color themeTooltipText: Color.tooltip.text
+  // The shell paints the card with Color.popups.background and flips it
+  // instantly; the panel paints its own copy behind the content (see panelBg)
+  // so the background crossfades in step with everything else.
+  property color themePopupBg: Color.popups.background
+
+  /// Theme-crossfade duration (ms); 0 switches instantly. Override with
+  /// $HABITGRID_THEME_TRANSITION=none to turn the crossfade off.
+  readonly property int themeFadeMs: Quickshell.env("HABITGRID_THEME_TRANSITION") === "none" ? 0 : 420
+
+  Behavior on themeBackground { enabled: tokens.themeFadeMs > 0; ColorAnimation { duration: tokens.themeFadeMs; easing.type: Easing.InOutCubic } }
+  Behavior on themeForeground { enabled: tokens.themeFadeMs > 0; ColorAnimation { duration: tokens.themeFadeMs; easing.type: Easing.InOutCubic } }
+  Behavior on themeAccent { enabled: tokens.themeFadeMs > 0; ColorAnimation { duration: tokens.themeFadeMs; easing.type: Easing.InOutCubic } }
+  Behavior on themeTooltipBg { enabled: tokens.themeFadeMs > 0; ColorAnimation { duration: tokens.themeFadeMs; easing.type: Easing.InOutCubic } }
+  Behavior on themeTooltipBorder { enabled: tokens.themeFadeMs > 0; ColorAnimation { duration: tokens.themeFadeMs; easing.type: Easing.InOutCubic } }
+  Behavior on themeTooltipText { enabled: tokens.themeFadeMs > 0; ColorAnimation { duration: tokens.themeFadeMs; easing.type: Easing.InOutCubic } }
+  Behavior on themePopupBg { enabled: tokens.themeFadeMs > 0; ColorAnimation { duration: tokens.themeFadeMs; easing.type: Easing.InOutCubic } }
+
+  // The shell palette flattened to one string, so the handler below fires once
+  // per real change and skips redundant repaints with identical colours.
+  readonly property string paletteKey: "" + Color.background + Color.foreground
+    + Color.accent + Color.popups.background
+    + Color.tooltip.background + Color.tooltip.border + Color.tooltip.text
+  property bool _seeded: false
+
+  // The colours above start bound to the shell; the first _apply() replaces
+  // those bindings with plain values, and every theme change after copies the
+  // new palette across, which the Behaviors above animate.
+  Component.onCompleted: { _apply(); _seeded = true }
+  onPaletteKeyChanged: if (_seeded) _apply()
+
+  function _apply() {
+    themeBackground = Color.background
+    themeForeground = Color.foreground
+    themeAccent = Color.accent
+    themeTooltipBg = Color.tooltip.background
+    themeTooltipBorder = Color.tooltip.border
+    themeTooltipText = Color.tooltip.text
+    themePopupBg = Color.popups.background
+  }
+
+  readonly property bool dark: themeBackground.hslLightness < 0.5
 
   // ---- Themed surfaces ---------------------------------------------------
-  readonly property color bg: Color.background
-  readonly property color surface: elevate(Color.background, 0.06)
-  readonly property color surfaceHover: elevate(Color.background, 0.11)
+  readonly property color bg: themeBackground
+  // The card fill the panel paints for itself, matching the shell's popup card
+  // exactly so the panel looks unchanged when still, and crossfading with the
+  // rest of the panel on a theme change (the shell's own card flips instantly).
+  readonly property color panelBg: themePopupBg
+  readonly property color surface: elevate(themeBackground, 0.06)
+  readonly property color surfaceHover: elevate(themeBackground, 0.11)
   // Pressed sits between the plain and the hovered surface, so a press reads
   // as "pushed back in" rather than as another hover.
-  readonly property color surfacePress: elevate(Color.background, 0.03)
-  readonly property color border: elevate(Color.background, 0.14)
+  readonly property color surfacePress: elevate(themeBackground, 0.03)
+  readonly property color border: elevate(themeBackground, 0.14)
 
   // ---- Themed text -------------------------------------------------------
-  readonly property color textPrimary: Color.foreground
-  readonly property color textSecondary: alpha(Color.foreground, 0.65)
-  readonly property color textMuted: alpha(Color.foreground, 0.45)
+  readonly property color textPrimary: themeForeground
+  readonly property color textSecondary: alpha(themeForeground, 0.65)
+  readonly property color textMuted: alpha(themeForeground, 0.45)
 
   // ---- Accent ------------------------------------------------------------
-  readonly property color accent: Color.accent
-  readonly property color accentHover: lighten(Color.accent, 0.08)
-  readonly property color accentPress: lighten(Color.accent, -0.08)
-  readonly property color accentSubtle: mix(Color.background, Color.accent, 0.16)
+  readonly property color accent: themeAccent
+  readonly property color accentHover: lighten(themeAccent, 0.08)
+  readonly property color accentPress: lighten(themeAccent, -0.08)
+  readonly property color accentSubtle: mix(themeBackground, themeAccent, 0.16)
   // Whatever reads on top of an accent fill, whichever way the theme leans.
-  readonly property color onAccent: Color.accent.hslLightness > 0.55 ? "#0C0E12" : "#FFFFFF"
+  readonly property color onAccent: themeAccent.hslLightness > 0.55 ? "#0C0E12" : "#FFFFFF"
 
   // ---- Tooltip (Omarchy's own tooltip tokens, so it matches the rest of the
   //      shell's tooltips rather than inventing a second look) --------------
-  readonly property color tooltipBg: Color.tooltip.background
-  readonly property color tooltipBorder: Color.tooltip.border
-  readonly property color tooltipText: Color.tooltip.text
-  readonly property color tooltipDate: alpha(Color.tooltip.text, 0.68)
+  readonly property color tooltipBg: themeTooltipBg
+  readonly property color tooltipBorder: themeTooltipBorder
+  readonly property color tooltipText: themeTooltipText
+  readonly property color tooltipDate: alpha(themeTooltipText, 0.68)
 
   // ---- The contribution palette ------------------------------------------
   // "github" (the default) keeps the fixed greens: green means done, and the
@@ -63,13 +126,13 @@ QtObject {
   // scale HSV value and clip on saturated or near-black accents, which makes
   // the ramp non-monotone on real themes; this cannot.
   function themedRampColors() {
-    var accent = Color.accent
+    var accent = themeAccent
     var hue = accent.hslHue
     var saturation = Math.min(0.95, Math.max(accent.hslSaturation, dark ? 0.55 : 0.45))
     var low = dark ? 0.18 : 0.78 // level 1
     var high = dark ? 0.62 : 0.32 // level 4
 
-    var ramp = [mix(Color.background, Color.foreground, dark ? 0.06 : 0.08)]
+    var ramp = [mix(themeBackground, themeForeground, dark ? 0.06 : 0.08)]
     for (var step = 0; step < 4; step++) {
       ramp.push(Qt.hsla(hue, saturation, low + (high - low) * step / 3, 1))
     }

@@ -370,6 +370,17 @@ Panel {
         }
       }
 
+      // The panel paints its own copy of the card fill behind the content.
+      // The shell already draws this same colour on the card, so nothing looks
+      // different when still; it exists so the theme reveal -- which can only
+      // snapshot this key catcher, not the shell's card -- has the whole panel
+      // surface to wipe across, not just the handful of themed controls.
+      Rectangle {
+        anchors.fill: parent
+        color: tokens.panelBg
+        z: -1
+      }
+
       // ==================================================================
       // Normal state
       // ==================================================================
