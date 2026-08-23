@@ -79,7 +79,7 @@ def main(argv: list[str]) -> int:
                     # No goal: a contribution graph has no target, so the
                     # shading scales against the user's own busiest day.
                     "goal": None,
-                    "today": counts.get(date.today().isoformat(), 0),
+                    "today": counts.get(_today().isoformat(), 0),
                     "history": counts,
                 }
             ],
@@ -104,6 +104,17 @@ def build_parser() -> argparse.ArgumentParser:
     increment = commands.add_parser("increment", help="not supported: this backend is read-only")
     increment.add_argument("habit", nargs="?", help="ignored")
     return parser
+
+
+def _today() -> date:
+    """The date the front-end pinned for this refresh, not the wall clock.
+
+    Every backend has to honour HABITGRID_TODAY: the panel holds one date
+    across a whole refresh, and an answer for a different day is reported as
+    today's count and overrides the history we sent with it.
+    """
+    value = os.environ.get("HABITGRID_TODAY")
+    return date.fromisoformat(value) if value else date.today()
 
 
 def minimum_refresh(override: int | None) -> int:
