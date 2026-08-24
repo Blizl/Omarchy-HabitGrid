@@ -27,7 +27,28 @@ GRAPHQL_URL = "https://api.github.com/graphql"
 # GitHub answers a plain python-urllib agent with 403 often enough to matter.
 USER_AGENT = "habitgrid/0.1 (+https://github.com/topics/omarchy)"
 
+# Per-socket-operation timeout. This alone does not bound a response: a peer
+# that keeps trickling bytes resets it on every chunk, so the two limits below
+# are what actually cap the work a remote answer can cause.
 REQUEST_TIMEOUT_SECONDS = 10
+
+# Wall-clock ceiling for one request, from the moment the response opens. A
+# trickling or endless body hits this even though no single read ever stalls
+# long enough to time out.
+TOTAL_DEADLINE_SECONDS = 20
+
+# Hard ceiling on a response body. A year of contributions is on the order of
+# 100 KB of HTML and far less as GraphQL JSON, so this is ample headroom while
+# still refusing to buffer an unbounded stream into memory.
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+
+# How much is pulled off the socket at a time while enforcing the two limits.
+READ_CHUNK_BYTES = 64 * 1024
+
+# Ceiling on the on-disk cache we deserialize. We write these files ourselves
+# (tens of KB for a year), but the parser must not trust that: anything larger
+# is treated as a corrupt cache rather than read into memory.
+MAX_CACHE_BYTES = 1024 * 1024
 
 # Never ask GitHub more often than this, however fast the panel polls.
 DEFAULT_MIN_REFRESH_SECONDS = 300
@@ -170,12 +191,43 @@ def _quote(value: str) -> str:
     return quote(value, safe="")
 
 
+def read_capped(response, limit: int = MAX_RESPONSE_BYTES,
+                deadline: float | None = None) -> bytes:
+    """Read a response body, refusing to exceed `limit` bytes or `deadline`.
+
+    Pulls the body a chunk at a time rather than in one read(), so the size
+    ceiling is enforced against the socket as the bytes arrive instead of after
+    an arbitrarily large body is already in memory. `deadline` is a
+    time.monotonic() value; it is what stops a peer that trickles bytes
+    forever, since each small chunk keeps resetting the socket timeout.
+    """
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise GitHubError("GitHub did not answer in time")
+        # One byte past the limit, so an oversized body is detected rather
+        # than silently truncated into a half-parsed calendar.
+        chunk = response.read(min(READ_CHUNK_BYTES, limit - total + 1))
+        if not chunk:
+            return b"".join(chunks)
+        total += len(chunk)
+        if total > limit:
+            raise GitHubError(
+                f"GitHub's answer exceeded {limit} bytes, which a contribution "
+                "calendar never does -- refusing to read further"
+            )
+        chunks.append(chunk)
+
+
 def _read(request, username: str, opener=None) -> str:
     """Perform the request, translating failures into readable messages."""
     open_url = opener or urllib.request.urlopen
+    deadline = time.monotonic() + TOTAL_DEADLINE_SECONDS
     try:
         with open_url(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
-            return response.read().decode("utf-8", errors="replace")
+            return read_capped(response, MAX_RESPONSE_BYTES, deadline).decode(
+                "utf-8", errors="replace")
     except urllib.error.HTTPError as error:
         if error.code == 404:
             raise GitHubError(f"no such GitHub user: {username}") from None
@@ -206,11 +258,23 @@ def cache_path(username: str, year: int | None = None,
     return os.path.join(cache_home, "habitgrid", f"github-{safe}{suffix}.json")
 
 
-def read_cache(path: str) -> dict | None:
+def read_cache(path: str, limit: int = MAX_CACHE_BYTES) -> dict | None:
+    """The cached calendar, or None if it is missing, corrupt, or oversized.
+
+    Reads at most `limit` bytes and only then parses, so a cache file that has
+    been replaced with something enormous costs one bounded read instead of
+    deserializing whatever is on disk.
+    """
     try:
-        with open(path, encoding="utf-8") as handle:
-            document = json.load(handle)
-    except (OSError, ValueError):
+        with open(path, "rb") as handle:
+            raw = handle.read(limit + 1)
+    except OSError:
+        return None
+    if len(raw) > limit:
+        return None  # too big to be one of ours; treat it as corrupt
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
         return None
     if not isinstance(document, dict) or not isinstance(document.get("counts"), dict):
         return None

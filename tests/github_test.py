@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 import unittest
 
 import support
@@ -84,10 +85,83 @@ class ParseGraphqlTest(unittest.TestCase):
             github.parse_graphql("not a document")
 
 
+class FakeResponse:
+    """A response that hands out `body` in fixed-size pieces, like a socket.
+
+    `trickle` keeps it going forever, one byte at a time, which is the shape
+    of the answer a socket timeout alone never rescues us from.
+    """
+
+    def __init__(self, body: bytes = b"", chunk: int = 8, trickle: bool = False):
+        self.body = body
+        self.chunk = chunk
+        self.trickle = trickle
+        self.offset = 0
+        self.reads = 0
+
+    def read(self, size: int = -1) -> bytes:
+        self.reads += 1
+        if self.trickle:
+            return b"x" * max(1, min(size, 1))
+        take = self.chunk if size is None or size < 0 else min(size, self.chunk)
+        piece = self.body[self.offset:self.offset + take]
+        self.offset += len(piece)
+        return piece
+
+
+class ReadCappedTest(unittest.TestCase):
+    def test_reads_a_whole_body_that_fits(self):
+        response = FakeResponse(b"a year of squares")
+        self.assertEqual(b"a year of squares", github.read_capped(response, limit=1024))
+
+    def test_a_body_over_the_limit_is_refused(self):
+        response = FakeResponse(b"x" * 500)
+        with self.assertRaises(github.GitHubError) as caught:
+            github.read_capped(response, limit=100)
+        self.assertIn("exceeded", str(caught.exception))
+
+    def test_the_limit_is_enforced_while_reading_not_after(self):
+        # 10 MB of body against a 1 KB limit must stop after a couple of
+        # chunks rather than buffering the lot and checking at the end.
+        response = FakeResponse(b"x" * (10 * 1024 * 1024), chunk=256)
+        with self.assertRaises(github.GitHubError):
+            github.read_capped(response, limit=1024)
+        self.assertLess(response.reads, 16)
+
+    def test_a_body_exactly_at_the_limit_is_kept(self):
+        response = FakeResponse(b"x" * 100)
+        self.assertEqual(b"x" * 100, github.read_capped(response, limit=100))
+
+    def test_a_trickling_response_hits_the_deadline(self):
+        response = FakeResponse(trickle=True)
+        with self.assertRaises(github.GitHubError) as caught:
+            # An already-expired deadline: no single read stalls, so only the
+            # wall-clock ceiling can end this.
+            github.read_capped(response, limit=github.MAX_RESPONSE_BYTES,
+                               deadline=time.monotonic() - 1)
+        self.assertIn("in time", str(caught.exception))
+
+
 class CacheTest(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.mkdtemp(prefix="habitgrid-github-test.")
         self.path = os.path.join(self.directory, "cache.json")
+
+    def test_an_oversized_cache_is_none(self):
+        with open(self.path, "w", encoding="utf-8") as handle:
+            json.dump({"fetchedAt": 1, "counts": {"2026-08-21": 4},
+                       "padding": "x" * 4096}, handle)
+        self.assertIsNone(github.read_cache(self.path, limit=1024))
+
+    def test_a_cache_within_the_limit_still_reads(self):
+        github.write_cache(self.path, {"2026-08-21": 4})
+        document = github.read_cache(self.path, limit=github.MAX_CACHE_BYTES)
+        self.assertEqual({"2026-08-21": 4}, document["counts"])
+
+    def test_binary_junk_is_none(self):
+        with open(self.path, "wb") as handle:
+            handle.write(b"\xff\xfe\x00 not text")
+        self.assertIsNone(github.read_cache(self.path))
 
     def test_round_trips_the_counts(self):
         github.write_cache(self.path, {"2026-08-21": 4})
