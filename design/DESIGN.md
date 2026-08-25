@@ -130,6 +130,7 @@ defaults, used verbatim when no theme is loaded.
 | Token | Dark default | Light default | Maps to |
 |---|---|---|---|
 | `bg` | `#101216` | `#FFFFFF` | theme background |
+| `panelBg` | `#141719` | `#FBFBFB` | theme popup-card background |
 | `surface` | `#191C22` | `#F6F7F9` | background, +6% lightness |
 | `surfaceHover` | `#22262E` | `#ECEEF1` | background, +11% |
 | `surfacePress` | `#14171C` | `#E2E5E9` | background, −2% / +14% |
@@ -151,6 +152,19 @@ Contrast against `bg`, all ≥ 4.5:1: textSecondary 7.2, textMuted 5.0 (dark) /
 `accentSubtle` is precomputed rather than an alpha blend so a themed accent
 doesn't produce a muddy chip on an unusual background — recompute it as
 `mix(background, accent, 0.16)` when the theme changes.
+
+`panelBg` is the same colour the shell paints on the popup card, drawn a second
+time by the panel behind its own content. Still, that is invisible; it exists so
+the whole panel surface takes part in the theme crossfade (§10) instead of the
+card flipping instantly under controls that are still easing.
+
+One colour lives outside the table: **`urgent`**, the shell's own urgent/error
+colour, whatever the loaded theme makes of it. It carries the delete question
+and its chip (§6.8), the reason a refused add or delete gives (§6.7), and the
+error copy in the unconfigured state (§9.1) — and nothing else. It is
+deliberately not a HabitGrid token: a destructive question should read as
+destructive in the same colour the rest of the shell already uses for that,
+rather than in a shade only this panel knows about.
 
 ### 4.2 Grid palette — FIXED, never themed
 
@@ -237,6 +251,15 @@ Right: a 9px `textMuted` hint reading `+ key`, 10px gap, then the **+1 button** 
 30px tall, min-width 54px, 12px horizontal padding, radius 6, fill `accent`, label
 `+1` in 12/700 `onAccent`.
 
+**While a delete is pending, the today line becomes the question** (§6.8):
+`Delete <name>?` in 11/600 `urgent`, 7px, then `its history stays in the file`
+in 11/400 `textSecondary`. The count, the goal meter and the past-year line all
+step aside for it; the habit name on the line above does not move. That is the
+whole reason the question lives here and not in a dialog — it appears directly
+under the name it is about, in the one line that is already about the selected
+habit, so it cannot be answered without having been read. The same slot
+afterwards carries the reason a refused delete gave, in `urgent`.
+
 ### 6.2 Chip row (26px)
 
 One horizontal row, 8px gap, left-aligned, **all habits, never wrapped and never
@@ -265,8 +288,19 @@ Chip states:
 | Pressed | `surfacePress` | 1px `border` | `textPrimary`, 500 |
 | Selected | `accentSubtle` | 1px `accent` | `textPrimary`, 600 |
 | Focused (keyboard) | as above | + 2px `accent` ring, 2px offset | |
+| Pending delete (§6.8) | `urgent` @ 14% | 1px `urgent` | `urgent`, weight unchanged |
 
 Selected wins over hover. Hovering the selected chip does not change its fill.
+Pending delete wins over everything: the question is in the header, but the
+thing that would disappear is here, and the chip says so rather than leaving
+the reader to match a name in one place against a list in another.
+
+**The right end of the row is where a new habit is named** (§6.7). The inline
+field sits flush with the panel's right edge on the chip row's own line, never
+overlapping the chips it is about to join: its width is
+`clamp(96, rowWidth − chipsWidth − 12, 170)`. A habit is named in the shape it
+is about to take, in the place habits live — which is also why the field is a
+chip and not a dialog, a popup, or a second row.
 
 ### 6.3 Weekday lane (28px) & month strip (14px)
 
@@ -277,7 +311,9 @@ Selected wins over hover. Hovering the selected chip does not change its fill.
   `MMM` when `ws.day <= 7` (the week contains the 1st) **and** at least 3 columns
   have passed since the last label **and** `c <= 50`. Left-aligned at
   `x = c * 14`. The `c <= 50` guard stops a label from overflowing the right edge;
-  the 3-column guard stops adjacent labels from colliding.
+  the 3-column guard stops adjacent labels from colliding. That same guard
+  leaves the last two columns of the strip permanently unlabelled — 28px of
+  chrome that can never hold text, which is where the `+` goes (§6.7).
 
 ### 6.4 Grid (739 × 95)
 
@@ -306,6 +342,27 @@ Left: stats, `Streak 14d · Best 29d · Total 1,564`. Keys in `textMuted`, value
 `textSecondary`, `·` separators with 2 spaces either side. This is one line of
 10px text in space that is otherwise empty — it does not bloat the panel, so keep
 it.
+
+Centre: the **key hint**, 9px `textMuted`, `·` separators with 2 spaces either
+side — the panel's keyboard vocabulary on one line, in the only strip of empty
+space it has. It is composed, not fixed: every entry is gated on being possible
+*right now*, so the line never advertises a key that would do nothing.
+
+- `h l habit  ·  j k day` always.
+- `H L year` only when the year stepper is rendered at all (§15.2).
+- In a past year the line ends at `0 today`: nothing that writes is offered
+  (§15.4).
+- A read-only source says `read-only` where a writable one says `⏎ +1  ·  x −1`
+  (§15.6).
+- `n new` only when a source can take a new definition — the same condition
+  that puts the `+` on screen (§6.7).
+- `d delete` only when the selected chip's source can undefine one (§6.8).
+
+The two states that are waiting for an answer replace the line entirely rather
+than appending to it, because while one is up the only keys that matter are the
+two that answer it: `⏎ create  ·  esc cancel` while a habit is being named, and
+`⏎ delete  ·  esc keep` — the whole line in `urgent` — while a delete is
+pending.
 
 Right: the scale legend — `Less`, five 10px swatches (radius 2, `cellStroke`
 inset) at levels 0–4, `More`. 5px gaps. **The legend is not optional**: it is the
@@ -359,6 +416,133 @@ expected and fine for the tooltip to overlap the chip row.
 
 Fade in over 100ms. Never animate the tooltip's position — snap it.
 
+### 6.7 Adding a habit — the `+` and the name field
+
+**The affordance is a 14 × 14 `+` glyph at the right end of the month strip**,
+flush with the grid's right edge: the same right edge as the +1 button above it
+and the legend below, so everything that acts on the panel sits in one column.
+11px, `textMuted`, `textPrimary` on hover over 120ms. Its hit target reaches
+**8px above and 6px left** of the glyph — 14px of type is not a target, and the
+gap above the month strip holds nothing else to hit. Same compensation logic as
+§11's cells.
+
+**Why not beside the grid.** The grid is 739 of the 776px of content width (§2);
+anything parked to its right is paid for in whole weeks, and §2 drops weeks only
+to survive a narrow panel, never to make room for a control. In the month strip
+it costs nothing at all: §6.3's label algorithm leaves the last two columns
+permanently blank, so the glyph occupies chrome that was already empty and the
+year keeps all 53 of its weeks. **Why a glyph and not a button**: §12 — nothing
+may compete with +1, and a second filled control on the same edge would.
+
+**Shown only when a new habit could actually go somewhere**: a source that takes
+new definitions, and not while a past year is on screen (nothing is created into
+last year). Hidden while the field it opens is open — the glyph and the field
+are one control in two states, never both at once.
+
+**The field** is a chip you type into: 26px tall, radius 6, `surface`, 1px
+border in `focusRing` (`accent`, or `textPrimary` when §14.3 has given the
+accent to the grid), 11px `textPrimary` text, placeholder `new habit | goal` in
+`textMuted`, 64 characters maximum. It is a chip deliberately — the thing being
+named will *be* a chip, and the panel has no second idiom for a small labelled
+control (§6.2). The placeholder is the whole syntax lesson, present in the one
+moment the field is empty and there is nothing else to read, gone the instant it
+is not needed.
+
+**Focus contract.** While the field is open it owns every key: the panel's key
+catcher is **blocked**, so `x` is an x rather than the undo, `8` is a digit
+rather than the eighth habit, and Enter is "create" rather than "+1". There are
+exactly three ways out and there must never be a fourth — Enter accepts, Esc
+cancels, and **losing focus is the same as Esc**, so clicking a chip (or
+anything else that takes the keyboard) ends the add rather than leaving a
+live-looking field behind. Closing the field has to hand the keyboard back to
+the key catcher explicitly: a panel left with no focused item stops answering
+keys at all. Closing the panel discards a half-typed name — nothing may be
+waiting for an Enter the next time it opens.
+
+**A goal goes in the same field.** `water | goal: 8`, or the shorthand
+`water | 8`. The first `|` is unambiguously the separator and nothing needs
+escaping, because a habit name may not contain one (SPEC forbids it — a log line
+would be ambiguous). The `goal:` label is matched case-insensitively and
+normalised on the way out; both spellings are written to the file in SPEC's
+canonical form, so the backend normalises and the user never has to. A pipe with
+nothing usable after it is a goal that was meant and not finished: it is passed
+on as typed, so the answer is the backend's own "goal must be a positive whole
+number, like 8" beside the field, which is the syntax lesson at the moment it is
+needed. **The panel validates neither the name nor the goal.** Whatever stores
+the habit is the only judge of what it will accept, and its refusal is what the
+user reads.
+
+**A refusal never becomes the panel's error state.** The reason appears beside
+the field in 10px `urgent` — left of the chip-row field, right of the
+empty-state one — and the field stays open holding what was typed, because the
+fix for "habit 'water' is already defined" is usually one character. The
+panel-wide error state replaces *everything*, and is for "HabitGrid could not
+read your habits" (§9.1); a name that was turned down is not that.
+
+**On success** the created habit becomes the selected one, the cell cursor
+clears and the panel re-reads — the new chip is what you are looking at, since
+naming a habit is how you say you intend to log it. Enter on an empty field is
+the same as backing out.
+
+### 6.8 Deleting a habit — the confirmation
+
+`d` asks; only Enter answers. Nothing is written in between, so one keystroke
+never deletes anything.
+
+| State | Input | Result |
+|---|---|---|
+| idle | `d` | pin the selected habit **and its source**; the question goes up |
+| pending | `Enter` | delete the pinned habit |
+| pending | `Space` | keep — and no +1 |
+| pending | any other key, `Esc` included | keep; the key does nothing else |
+| pending | chip click, habit switch, year step, +1, undo, panel close | keep |
+| pending | the pinned habit leaves the file (a sync pull) | the question is withdrawn |
+
+Three things say it at once, in the three places already reserved for the
+selected habit: the header asks (§6.1), the chip turns `urgent` (§6.2), and the
+footer offers `⏎ delete  ·  esc keep` with the whole line in `urgent` (§6.5).
+
+**Enter and Space part company here, and only here.** Everywhere else the panel
+treats them as one gesture (§8: both are +1 on today). A confirmation that Space
+could answer would be answered by the very key people press to log — "yes,
+delete it" in one state and "count one more" in every other. Note the
+consequence for the implementation: a key catcher that reports one Enter as both
+a return *and* an activation must swallow the confirming Enter, or it falls
+through to the +1 behind the question.
+
+**The question is pinned to a habit, not to the selection.** The panel keeps
+polling the file while it waits (§7), and a habit deleted in Obsidian or synced
+away from a phone can move the selection underneath the question — so an Enter
+meant for `water` must land on `water` or on nothing. If the pinned habit leaves
+the file while the question is up, the question goes with it rather than
+retargeting.
+
+**The confirmation deliberately does not block the key catcher**, unlike the
+name field (§6.7). It has no field to hand the keyboard to, and blocking would
+send Enter and Esc — the only two keys it is waiting for — to nothing at all.
+Every other action guards itself against a pending question instead, which is
+what makes "any other key keeps" true without enumerating the keys.
+
+**What it deletes is the definition, not the history.** The habit's line leaves
+the file's habit list and every logged count stays exactly where it is, so
+adding the name back later brings the whole grid with it. That is why the
+reassurance is written into the question rather than into a docs page: it is
+half the answer, and it is what makes this a decision small enough to take with
+one key instead of a dialog. Afterwards the panel selects the **next chip
+along**, the previous one when the deleted habit was the last, and falls into
+the empty state (§9.1) when it was the only one — decided before the habit
+disappears, not looked up afterwards.
+
+**A refused delete** puts its reason in the header's question slot in `urgent`
+(§6.1), never in the panel's error state, for §6.7's reason: the habit is still
+perfectly fine and the panel should not act as though the file had become
+unreadable.
+
+**There is no delete button**, and there must not be one, for the same reason
+there is no minus button (§7, §12): a control that destroys something must not
+sit a pixel away from the one people press all day. `d` is one keystroke away
+from nothing else in the panel, and it still only asks.
+
 ---
 
 ## 7. Increment
@@ -411,11 +595,28 @@ Focus order: chip row (one stop) → +1 button → grid (one stop).
 | `1`–`9` | Select the Nth habit |
 | `+` / `=` | +1 today |
 | `-` | −1 today |
+| `n` | Name a new habit — the same control the `+` opens (§6.7) |
+| `d` | Ask to delete the selected habit; `Enter` confirms (§6.8) |
 | `Esc` | Close the panel |
 
 The cell cursor clamps to `[0, TODAY_IDX]` — it never lands on a future slot. The
 cursor always shows the tooltip immediately, which is what keeps every value
 reachable without a mouse. Entering the grid with no prior cursor starts on today.
+
+`n` is live only when a new habit could actually go somewhere, and `d` only when
+the selected chip's source can undefine one — the same conditions that gate the
+`+` (§6.7) and the footer's hint line (§6.5), so the panel never names a key
+that would do nothing. **Two states then change what the keyboard means, in two
+different ways:**
+
+- **A name field is open** (§6.7): the table above does not apply at all. Every
+  key goes into the field, and only Enter and Esc get back out.
+- **A delete question is pending** (§6.8): the table still applies in one
+  respect. `Enter` deletes; every other key in it — `Space` included — cancels
+  the question **and does nothing else**, so the first press after `d` never
+  both keeps the habit and moves the cursor. `Esc` closes the question before it
+  closes the panel; the year-view rule in §15.3 is unchanged, since a year view
+  is not a state that swallows anything.
 
 ---
 
@@ -456,6 +657,21 @@ Same panel, different copy, when the file exists but defines zero habits:
 title `No habits in habits.md`, body naming the path, same sample, buttons
 `Open file` / `Choose file…`.
 
+**The empty state carries its own add affordance.** There is no chip row here to
+put a `+` at the end of, and a state that says "no habits yet" is precisely
+where naming one has to be reachable — so the button row holds the one button
+this panel can honour: **`+  new habit`**, chip-shaped (26px, radius 6,
+`surface`, 1px `border`, 11px `textPrimary`, `surfaceHover` / `surfacePress`),
+left-aligned in the row. Pressing it — or `n`, which works here exactly as it
+does anywhere else — swaps it for the same field §6.7 describes at a fixed
+170px, with a refusal's reason 8px to its right in 10px `urgent`. The button
+appears only when a source can take a new definition, and the body copy is
+gated with it: it opens with "Name one below," when the button is there and
+starts at "Add them under `## Definitions`…" when it is not. Everything else in
+this state stays the file's job — writing a habit into it is the only part of
+"set this up" the panel knows how to do, and the grammar sample keeps teaching
+the rest.
+
 ### 9.2 Zero history — habit exists, no entries
 
 **Render the full grid, all cells at level 0.** Do not hide it, do not shrink the
@@ -483,6 +699,18 @@ Only two things differ from the normal state:
 | Goal meter width | 140ms | ease-out |
 
 Nothing else animates. Nothing exceeds 150ms.
+
+**One exception: the theme crossfade.** `omarchy theme set` swaps the shell's
+whole palette at once. The panel copies that palette into its own tokens and
+eases every one of them — surfaces, text, accent, tooltip, and the card fill it
+paints for itself — across together over **420ms, InOutCubic**. It is outside
+the budget on purpose: this is a change of scene rather than feedback on
+something the user just did, and a 150ms palette swap reads as a flicker. It
+runs at most once per theme change and never during a gesture. Users who want
+the old instant switch set `HABITGRID_THEME_TRANSITION=none`.
+
+> This is the shipped budget. A feedback overhaul is in flight; when it lands,
+> `docs/design/desktop-feedback-spec.md` supersedes this section.
 
 ---
 
@@ -533,6 +761,18 @@ land an 11px target. The one target that actually matters — today — is also 
   — not by silently introducing a scroll area.
 - **No minus button in the header.** Decrement exists (§7) but must not compete
   visually with +1.
+- **No delete button anywhere** (§6.8), and **no second filled control on the
+  panel's right edge** — the `+` is a glyph precisely so it cannot read as a
+  rival to +1 (§6.7).
+- **No modal dialog to confirm a delete.** The question belongs in the header,
+  under the name it is about; a dialog would be the only one in the product and
+  would make a reversible edit feel like an irreversible one (§6.8).
+- **No panel-wide error for a refused add or a refused delete.** That state
+  replaces everything and means "the habits could not be read". A name or a goal
+  that was turned down belongs beside the field, and a delete that failed
+  belongs beside the habit it was about (§6.7, §6.8).
+- **No second inline-editor idiom.** One field shape, one set of focus rules; a
+  second widget is a second set of focus rules to get wrong (§6.7).
 - **No "All" aggregate chip** summing incompatible units (§6.2).
 - **No spinner or skeleton** when the file reloads. Hold the current render.
 - **No leading zero** in the tooltip's day-of-month, and no extra lines in the

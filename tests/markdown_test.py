@@ -127,6 +127,535 @@ class IncrementTest(unittest.TestCase):
         self.assertIsNone(parsed.definition("stretch"))
 
 
+class ValidateNameTest(unittest.TestCase):
+    """SPEC's one rule about names, and nothing more."""
+
+    def test_trims_what_the_user_typed(self):
+        self.assertEqual("water", markdown.validate_name("  water  "))
+
+    def test_keeps_inner_spaces_and_non_ascii(self):
+        self.assertEqual("morning café", markdown.validate_name("morning café"))
+
+    def test_refuses_an_empty_name(self):
+        for name in ("", "   ", "\t"):
+            with self.assertRaises(ValueError):
+                markdown.validate_name(name)
+
+    def test_refuses_the_two_characters_spec_forbids(self):
+        for name in ("a:b", "a|b", "goal: 8"):
+            with self.assertRaises(ValueError) as raised:
+                markdown.validate_name(name)
+            self.assertIn("must not contain", str(raised.exception))
+
+    def test_refuses_a_name_that_would_span_two_lines(self):
+        with self.assertRaises(ValueError):
+            markdown.validate_name("water\n- exercise")
+
+
+class AddDefinitionTest(unittest.TestCase):
+    """Adding a habit: one bullet appended, every other byte untouched."""
+
+    def test_appends_after_the_last_definition(self):
+        result = markdown.add_definition(SPEC_EXAMPLE, "stretch")
+        self.assertIn("- read | goal: 1\n- stretch\n", result)
+        self.assertEqual(["water", "exercise", "read", "stretch"],
+                         [d.name for d in markdown.parse(result).definitions])
+
+    def test_changes_nothing_but_the_line_it_adds(self):
+        result = markdown.add_definition(SPEC_EXAMPLE, "stretch")
+        before = SPEC_EXAMPLE.split("\n")
+        after = result.split("\n")
+        self.assertEqual(len(before) + 1, len(after))
+        for line in before:
+            self.assertIn(line, after)
+
+    def test_the_new_habit_starts_with_no_goal_and_no_history(self):
+        parsed = markdown.parse(markdown.add_definition(SPEC_EXAMPLE, "stretch"))
+        self.assertIsNone(parsed.definition("stretch").goal)
+        self.assertEqual({}, parsed.history("stretch"))
+
+    def test_trims_the_name_before_writing_it(self):
+        result = markdown.add_definition(SPEC_EXAMPLE, "  stretch  ")
+        self.assertIn("- stretch\n", result)
+
+    def test_refuses_a_habit_that_is_already_defined(self):
+        with self.assertRaises(ValueError) as raised:
+            markdown.add_definition(SPEC_EXAMPLE, "water")
+        self.assertIn("already defined", str(raised.exception))
+
+    def test_refuses_a_habit_that_differs_only_in_case(self):
+        """`Water` at a file that has `water` is a typo, not a second habit."""
+        for name in ("Water", "WATER", "wAtEr"):
+            with self.assertRaises(ValueError, msg=name) as raised:
+                markdown.add_definition(SPEC_EXAMPLE, name)
+            # The spelling that already exists, not the one just typed: that is
+            # what makes the refusal actionable.
+            self.assertEqual("habit 'water' is already defined", str(raised.exception))
+
+    def test_names_the_existing_spelling_whichever_way_round_it_is(self):
+        source = markdown.add_definition(SPEC_EXAMPLE, "Yoga")
+        with self.assertRaises(ValueError) as raised:
+            markdown.add_definition(source, "yoga")
+        self.assertEqual("habit 'Yoga' is already defined", str(raised.exception))
+
+    def test_a_name_that_only_shares_a_prefix_is_still_a_new_habit(self):
+        result = markdown.add_definition(SPEC_EXAMPLE, "Water intake")
+        self.assertIn("- Water intake\n", result)
+
+    def test_reading_still_matches_names_exactly(self):
+        """Only creating folds case; nothing that reads the file does."""
+        source = "## Definitions\n\n- water\n- Water\n\n## Log\n\n### 2026-08-21\n\n- Water: 3\n"
+        parsed = markdown.parse(source)
+        self.assertEqual(["water", "Water"], [d.name for d in parsed.definitions])
+        self.assertEqual(0, parsed.count_on("2026-08-21", "water"))
+        self.assertEqual(3, parsed.count_on("2026-08-21", "Water"))
+
+    def test_refuses_a_name_spec_forbids(self):
+        for name in ("", "  ", "a:b", "a|b"):
+            with self.assertRaises(ValueError):
+                markdown.add_definition(SPEC_EXAMPLE, name)
+
+    def test_defines_a_habit_that_only_had_log_entries(self):
+        source = markdown.increment(SPEC_EXAMPLE, "stretch", "2026-08-21")
+        result = markdown.add_definition(source, "stretch")
+        parsed = markdown.parse(result)
+        self.assertIsNotNone(parsed.definition("stretch"))
+        self.assertEqual({"2026-08-21": 1}, parsed.history("stretch"))
+
+    def test_creates_a_missing_definitions_heading_above_the_log(self):
+        source = "# Habits\n\n## Log\n\n### 2026-08-21\n\n- water: 5\n"
+        result = markdown.add_definition(source, "water")
+        self.assertEqual(
+            "# Habits\n\n## Definitions\n\n- water\n\n## Log\n\n### 2026-08-21\n\n- water: 5\n",
+            result,
+        )
+
+    def test_creates_a_missing_definitions_heading_at_the_end_without_a_log(self):
+        source = "# Habits\n\nnotes I keep here\n"
+        result = markdown.add_definition(source, "water")
+        self.assertTrue(result.startswith(source))
+        self.assertIn("## Definitions\n\n- water\n", result)
+
+    def test_seeds_a_blank_file(self):
+        result = markdown.add_definition("", "water")
+        self.assertEqual("## Definitions\n\n- water\n", result)
+
+    def test_fills_an_empty_definitions_section(self):
+        source = "# Habits\n\n## Definitions\n\n## Log\n"
+        result = markdown.add_definition(source, "water")
+        self.assertEqual("# Habits\n\n## Definitions\n\n- water\n\n## Log\n", result)
+
+    def test_keeps_the_habit_list_together_when_the_section_has_prose(self):
+        source = "## Definitions\n\n- water\n\nA note about my habits.\n\n## Log\n"
+        result = markdown.add_definition(source, "read")
+        self.assertIn("- water\n- read\n\nA note about my habits.", result)
+
+    def test_only_the_first_definitions_section_is_written_to(self):
+        source = ("## Definitions\n\n- water\n\n## Log\n\n### 2026-08-21\n\n"
+                  "- water: 1\n\n## Definitions\n\n- from-a-sync-conflict\n")
+        result = markdown.add_definition(source, "read")
+        self.assertIn("- water\n- read\n", result)
+        self.assertIn("- from-a-sync-conflict", result)
+
+    def test_preserves_everything_it_does_not_understand(self):
+        result = markdown.add_definition(PreservationTest.MESSY, "stretch")
+        for line in ("tags: [habits]", "<!-- synced from the phone -->",
+                     "Some prose the user typed. Do not touch.",
+                     "- read | goal: lots", "- broken: name",
+                     "- this looks like a bullet but is not a habit line"):
+            self.assertIn(line, result)
+        # After the last bullet of the section, malformed ones included.
+        self.assertIn("- exercise\n- stretch\n", result)
+
+    def test_keeps_carriage_returns_on_a_crlf_file(self):
+        source = "# Habits\r\n\r\n## Definitions\r\n\r\n- water | goal: 8\r\n"
+        result = markdown.add_definition(source, "read")
+        self.assertIn("- read\r\n", result)
+        self.assertEqual(source.count("\r\n") + 1, result.count("\r\n"))
+
+    def test_keeps_a_file_without_a_trailing_newline(self):
+        result = markdown.add_definition("## Definitions\n\n- water", "read")
+        self.assertEqual("## Definitions\n\n- water\n- read", result)
+
+
+class ValidateGoalTest(unittest.TestCase):
+    """SPEC's `| goal: <positive integer>`, and what a user might type at it."""
+
+    def test_no_goal_stays_no_goal(self):
+        self.assertIsNone(markdown.validate_goal(None))
+
+    def test_accepts_an_integer(self):
+        self.assertEqual(8, markdown.validate_goal(8))
+
+    def test_accepts_the_digits_a_user_typed(self):
+        self.assertEqual(8, markdown.validate_goal("8"))
+        self.assertEqual(8, markdown.validate_goal("  8 "))
+
+    def test_refuses_something_that_is_not_a_number(self):
+        for raw in ("", "   ", "abc", "8.5", "8 times", "eight", "-", "١٢٣"):
+            with self.assertRaises(ValueError, msg=raw) as raised:
+                markdown.validate_goal(raw)
+            self.assertIn("positive whole number", str(raised.exception))
+
+    def test_refuses_zero_by_pointing_at_the_alternative(self):
+        for raw in (0, "0"):
+            with self.assertRaises(ValueError) as raised:
+                markdown.validate_goal(raw)
+            self.assertIn("leave it out", str(raised.exception))
+
+    def test_refuses_a_negative_goal(self):
+        for raw in (-1, "-1"):
+            with self.assertRaises(ValueError):
+                markdown.validate_goal(raw)
+
+    def test_a_boolean_is_not_a_goal_of_one(self):
+        """bool is an int in Python, and `True` is not "once a day"."""
+        with self.assertRaises(ValueError):
+            markdown.validate_goal(True)
+
+    def test_clearable_reads_zero_as_no_goal_at_all(self):
+        """Editing a goal, 0 is the request `add` had to refuse: take it off."""
+        for raw in (0, "0", " 0 ", "00"):
+            self.assertIsNone(markdown.validate_goal(raw, clearable=True), msg=repr(raw))
+
+    def test_clearable_reads_an_emptied_field_as_no_goal(self):
+        for raw in ("", "   ", "\t"):
+            self.assertIsNone(markdown.validate_goal(raw, clearable=True), msg=repr(raw))
+
+    def test_clearable_changes_nothing_else_about_the_rule(self):
+        self.assertEqual(8, markdown.validate_goal("8", clearable=True))
+        for raw in ("abc", "8.5", "-1", -1, True, "١٢٣"):
+            with self.assertRaises(ValueError, msg=repr(raw)):
+                markdown.validate_goal(raw, clearable=True)
+
+    def test_an_empty_goal_is_still_refused_when_it_cannot_clear(self):
+        """`add water --goal ""` is a goal that was meant and not finished."""
+        with self.assertRaises(ValueError) as raised:
+            markdown.validate_goal("")
+        self.assertIn("positive whole number", str(raised.exception))
+
+
+class AddDefinitionGoalTest(unittest.TestCase):
+    """`habitgrid add water --goal 8`: SPEC's grammar, written canonically."""
+
+    def test_writes_the_spec_grammar(self):
+        result = markdown.add_definition(SPEC_EXAMPLE, "pushups", 20)
+        self.assertIn("- read | goal: 1\n- pushups | goal: 20\n", result)
+
+    def test_the_goal_parses_back(self):
+        parsed = markdown.parse(markdown.add_definition(SPEC_EXAMPLE, "pushups", 20))
+        self.assertEqual(20, parsed.definition("pushups").goal)
+
+    def test_digits_and_integers_write_the_same_line(self):
+        self.assertEqual(markdown.add_definition(SPEC_EXAMPLE, "pushups", 20),
+                         markdown.add_definition(SPEC_EXAMPLE, "pushups", "20"))
+
+    def test_no_goal_writes_a_bare_bullet(self):
+        result = markdown.add_definition(SPEC_EXAMPLE, "stretch", None)
+        self.assertIn("- stretch\n", result)
+        self.assertIsNone(markdown.parse(result).definition("stretch").goal)
+
+    def test_a_refused_goal_writes_nothing_at_all(self):
+        for goal in ("abc", 0, -1, ""):
+            with self.assertRaises(ValueError, msg=str(goal)):
+                markdown.add_definition(SPEC_EXAMPLE, "pushups", goal)
+
+    def test_a_refused_goal_is_refused_before_a_duplicate_name_is(self):
+        """Both are ValueError, so the order only matters for the message."""
+        with self.assertRaises(ValueError) as raised:
+            markdown.add_definition(SPEC_EXAMPLE, "water", "nope")
+        self.assertIn("positive whole number", str(raised.exception))
+
+    def test_keeps_carriage_returns_on_a_crlf_file(self):
+        source = "# Habits\r\n\r\n## Definitions\r\n\r\n- water | goal: 8\r\n"
+        result = markdown.add_definition(source, "pushups", 20)
+        self.assertIn("- pushups | goal: 20\r\n", result)
+        self.assertEqual(source.count("\r\n") + 1, result.count("\r\n"))
+
+    def test_a_goal_survives_into_a_new_definitions_section(self):
+        result = markdown.add_definition("", "water", 8)
+        self.assertEqual("## Definitions\n\n- water | goal: 8\n", result)
+
+
+class SetGoalTest(unittest.TestCase):
+    """`habitgrid goal water 12`: the goal moves, the rest of the line does not."""
+
+    # A file written by hand rather than by us: an indented bullet, a tab, a
+    # doubled space inside a name, and a goal spelled with its own spacing.
+    HANDWRITTEN = (
+        "## Definitions\n"
+        "\n"
+        "-   Morning  Café  |  goal:  3\n"
+        "-\tread\n"
+        "\n"
+        "## Log\n"
+    )
+
+    def test_changes_an_existing_goal(self):
+        result = markdown.set_goal(SPEC_EXAMPLE, "water", 12)
+        self.assertIn("- water | goal: 12\n", result)
+        self.assertEqual(12, markdown.parse(result).definition("water").goal)
+
+    def test_changes_nothing_but_the_line_it_edits(self):
+        result = markdown.set_goal(SPEC_EXAMPLE, "water", 12)
+        before = SPEC_EXAMPLE.split("\n")
+        after = result.split("\n")
+        self.assertEqual(len(before), len(after))
+        differing = [i for i, (a, b) in enumerate(zip(before, after)) if a != b]
+        self.assertEqual(1, len(differing), "exactly one line should change")
+
+    def test_accepts_the_digits_a_user_typed(self):
+        self.assertEqual(markdown.set_goal(SPEC_EXAMPLE, "water", 12),
+                         markdown.set_goal(SPEC_EXAMPLE, "water", "12"))
+
+    def test_gives_a_goal_to_a_habit_that_had_none(self):
+        result = markdown.set_goal(SPEC_EXAMPLE, "exercise", 2)
+        self.assertIn("- exercise | goal: 2\n", result)
+        self.assertEqual(2, markdown.parse(result).definition("exercise").goal)
+
+    def test_takes_a_goal_away(self):
+        result = markdown.set_goal(SPEC_EXAMPLE, "water", 0)
+        self.assertIn("- water\n", result)
+        self.assertNotIn("goal: 8", result)
+        self.assertIsNone(markdown.parse(result).definition("water").goal)
+
+    def test_zero_an_empty_field_and_none_all_mean_the_same_thing(self):
+        cleared = markdown.set_goal(SPEC_EXAMPLE, "water", 0)
+        for raw in ("0", "", "   ", None):
+            self.assertEqual(cleared, markdown.set_goal(SPEC_EXAMPLE, "water", raw),
+                             msg=repr(raw))
+
+    def test_a_cleared_habit_keeps_every_logged_count(self):
+        result = markdown.set_goal(SPEC_EXAMPLE, "water", 0)
+        self.assertEqual({"2026-08-21": 5, "2026-08-20": 8},
+                         markdown.parse(result).history("water"))
+
+    def test_setting_the_goal_a_habit_already_has_changes_nothing(self):
+        self.assertEqual(SPEC_EXAMPLE, markdown.set_goal(SPEC_EXAMPLE, "water", 8))
+
+    def test_clearing_a_habit_that_has_no_goal_changes_nothing(self):
+        self.assertEqual(SPEC_EXAMPLE, markdown.set_goal(SPEC_EXAMPLE, "exercise", 0))
+
+    def test_setting_and_clearing_round_trips_byte_for_byte(self):
+        """A goal changed and changed back leaves the file as it was found."""
+        changed = markdown.set_goal(SPEC_EXAMPLE, "water", 12)
+        self.assertEqual(SPEC_EXAMPLE, markdown.set_goal(changed, "water", 8))
+
+    def test_a_goal_added_to_a_goalless_habit_can_be_taken_off_again(self):
+        added = markdown.set_goal(SPEC_EXAMPLE, "exercise", 2)
+        self.assertEqual(SPEC_EXAMPLE, markdown.set_goal(added, "exercise", 0))
+
+    def test_a_goal_taken_off_can_be_put_back(self):
+        cleared = markdown.set_goal(SPEC_EXAMPLE, "water", 0)
+        self.assertEqual(SPEC_EXAMPLE, markdown.set_goal(cleared, "water", 8))
+
+    def test_keeps_the_names_own_spelling_and_spacing(self):
+        result = markdown.set_goal(self.HANDWRITTEN, "Morning  Café", 9)
+        # The bullet's indentation and the doubled space inside the name are
+        # the user's; only what the pipe introduces is rewritten canonically.
+        self.assertIn("-   Morning  Café | goal: 9\n", result)
+        self.assertEqual(9, markdown.parse(result).definition("Morning  Café").goal)
+
+    def test_keeps_a_tab_between_the_bullet_and_the_name(self):
+        result = markdown.set_goal(self.HANDWRITTEN, "read", 2)
+        self.assertIn("-\tread | goal: 2\n", result)
+
+    def test_clearing_leaves_the_name_exactly_as_it_was(self):
+        result = markdown.set_goal(self.HANDWRITTEN, "Morning  Café", 0)
+        self.assertIn("-   Morning  Café\n", result)
+
+    def test_never_folds_case(self):
+        """`Water` is a different habit to this parser, as it is everywhere."""
+        with self.assertRaises(ValueError):
+            markdown.set_goal(SPEC_EXAMPLE, "Water", 3)
+
+    def test_refuses_a_habit_that_is_not_defined(self):
+        with self.assertRaises(ValueError) as raised:
+            markdown.set_goal(SPEC_EXAMPLE, "stretch", 3)
+        self.assertIn("not defined", str(raised.exception))
+
+    def test_a_logged_but_undefined_habit_is_not_defined(self):
+        source = markdown.increment(SPEC_EXAMPLE, "stretch", "2026-08-21")
+        with self.assertRaises(ValueError):
+            markdown.set_goal(source, "stretch", 3)
+
+    def test_refuses_a_name_spec_forbids(self):
+        for name in ("", "  ", "a:b", "a|b"):
+            with self.assertRaises(ValueError, msg=name):
+                markdown.set_goal(SPEC_EXAMPLE, name, 3)
+
+    def test_refuses_a_goal_that_is_not_a_positive_whole_number(self):
+        for goal in ("abc", "8.5", "-1", -1, True):
+            with self.assertRaises(ValueError, msg=repr(goal)) as raised:
+                markdown.set_goal(SPEC_EXAMPLE, "water", goal)
+            self.assertIn("positive whole number", str(raised.exception))
+
+    def test_a_refused_goal_is_refused_before_an_unknown_habit_is(self):
+        """Both are ValueError, so the order only matters for the message."""
+        with self.assertRaises(ValueError) as raised:
+            markdown.set_goal(SPEC_EXAMPLE, "stretch", "nope")
+        self.assertIn("positive whole number", str(raised.exception))
+
+    def test_only_the_first_duplicate_definition_changes(self):
+        source = "## Definitions\n\n- water | goal: 8\n- read\n- water | goal: 2\n\n## Log\n"
+        result = markdown.set_goal(source, "water", 5)
+        self.assertEqual(
+            "## Definitions\n\n- water | goal: 5\n- read\n- water | goal: 2\n\n## Log\n",
+            result,
+        )
+
+    def test_only_the_first_definitions_section_is_written_to(self):
+        source = ("## Definitions\n\n- water | goal: 8\n\n## Log\n\n### 2026-08-21\n\n"
+                  "- water: 1\n\n## Definitions\n\n- from-a-sync-conflict\n")
+        with self.assertRaises(ValueError):
+            markdown.set_goal(source, "from-a-sync-conflict", 3)
+        result = markdown.set_goal(source, "water", 3)
+        self.assertIn("- water | goal: 3\n", result)
+        self.assertIn("- from-a-sync-conflict", result)
+
+    def test_preserves_everything_it_does_not_understand(self):
+        result = markdown.set_goal(PreservationTest.MESSY, "water", 3)
+        for line in ("tags: [habits]", "<!-- synced from the phone -->",
+                     "Some prose the user typed. Do not touch.",
+                     "- read | goal: lots", "- broken: name",
+                     "- this looks like a bullet but is not a habit line",
+                     "- water: 5", "- water: 99", "- water: 1000"):
+            self.assertIn(line, result)
+        self.assertEqual(3, markdown.parse(result).definition("water").goal)
+
+    def test_keeps_carriage_returns_on_a_crlf_file(self):
+        source = "# Habits\r\n\r\n## Definitions\r\n\r\n- water | goal: 8\r\n- read\r\n"
+        result = markdown.set_goal(source, "water", 12)
+        self.assertIn("- water | goal: 12\r\n", result)
+        self.assertEqual(source.count("\r\n"), result.count("\r\n"))
+
+    def test_keeps_carriage_returns_when_a_goal_is_added(self):
+        source = "## Definitions\r\n\r\n- read\r\n"
+        result = markdown.set_goal(source, "read", 2)
+        self.assertEqual("## Definitions\r\n\r\n- read | goal: 2\r\n", result)
+
+    def test_keeps_carriage_returns_when_a_goal_is_cleared(self):
+        source = "## Definitions\r\n\r\n- water | goal: 8\r\n"
+        result = markdown.set_goal(source, "water", 0)
+        self.assertEqual("## Definitions\r\n\r\n- water\r\n", result)
+
+    def test_keeps_a_file_without_a_trailing_newline(self):
+        result = markdown.set_goal("## Definitions\n\n- water | goal: 8", "water", 3)
+        self.assertEqual("## Definitions\n\n- water | goal: 3", result)
+
+    def test_a_habit_keeps_its_place_in_the_list(self):
+        """Retargeting is not deleting and re-adding: the chips must not move."""
+        result = markdown.set_goal(SPEC_EXAMPLE, "water", 0)
+        self.assertEqual(["water", "exercise", "read"],
+                         [d.name for d in markdown.parse(result).definitions])
+
+
+class RemoveDefinitionTest(unittest.TestCase):
+    """Deleting a habit: the definition goes, every logged count stays."""
+
+    def test_drops_the_definition_line(self):
+        result = markdown.remove_definition(SPEC_EXAMPLE, "exercise")
+        self.assertEqual(["water", "read"],
+                         [d.name for d in markdown.parse(result).definitions])
+        self.assertNotIn("- exercise\n", result)
+
+    def test_keeps_every_logged_count(self):
+        result = markdown.remove_definition(SPEC_EXAMPLE, "exercise")
+        self.assertIn("- exercise: 1", result)
+        self.assertEqual(1, markdown.parse(result).count_on("2026-08-21", "exercise"))
+
+    def test_changes_nothing_but_the_line_it_removes(self):
+        result = markdown.remove_definition(SPEC_EXAMPLE, "exercise")
+        before = SPEC_EXAMPLE.split("\n")
+        after = result.split("\n")
+        self.assertEqual(len(before) - 1, len(after))
+        for line in after:
+            self.assertIn(line, before)
+
+    def test_removes_a_habit_that_carries_a_goal(self):
+        result = markdown.remove_definition(SPEC_EXAMPLE, "water")
+        self.assertNotIn("- water | goal: 8", result)
+        self.assertIn("- water: 5", result)  # the log is untouched
+
+    def test_add_then_remove_round_trips_byte_for_byte(self):
+        for name, goal in (("stretch", None), ("pushups", 20)):
+            added = markdown.add_definition(SPEC_EXAMPLE, name, goal)
+            self.assertEqual(SPEC_EXAMPLE, markdown.remove_definition(added, name))
+
+    def test_round_trips_the_last_habit_of_a_section(self):
+        """The blank lines around a lone bullet must not double up."""
+        source = "# Habits\n\n## Definitions\n\n## Log\n"
+        added = markdown.add_definition(source, "water")
+        self.assertEqual("# Habits\n\n## Definitions\n\n- water\n\n## Log\n", added)
+        self.assertEqual(source, markdown.remove_definition(added, "water"))
+
+    def test_never_leaves_two_blank_lines_where_there_was_one(self):
+        source = "## Definitions\n\n- water\n\n- read\n\n- yoga\n\n## Log\n"
+        result = markdown.remove_definition(source, "read")
+        self.assertEqual("## Definitions\n\n- water\n\n- yoga\n\n## Log\n", result)
+
+    def test_refuses_a_habit_that_is_not_defined(self):
+        with self.assertRaises(ValueError) as raised:
+            markdown.remove_definition(SPEC_EXAMPLE, "stretch")
+        self.assertIn("not defined", str(raised.exception))
+
+    def test_a_logged_but_undefined_habit_is_not_defined(self):
+        source = markdown.increment(SPEC_EXAMPLE, "stretch", "2026-08-21")
+        with self.assertRaises(ValueError):
+            markdown.remove_definition(source, "stretch")
+
+    def test_a_different_case_is_a_different_habit(self):
+        with self.assertRaises(ValueError):
+            markdown.remove_definition(SPEC_EXAMPLE, "Water")
+
+    def test_refuses_a_name_spec_forbids(self):
+        for name in ("", "  ", "a:b", "a|b"):
+            with self.assertRaises(ValueError):
+                markdown.remove_definition(SPEC_EXAMPLE, name)
+
+    def test_only_the_first_duplicate_definition_goes(self):
+        source = "## Definitions\n\n- water\n- read\n- water\n\n## Log\n"
+        result = markdown.remove_definition(source, "water")
+        self.assertEqual("## Definitions\n\n- read\n- water\n\n## Log\n", result)
+
+    def test_only_the_first_definitions_section_is_written_to(self):
+        source = ("## Definitions\n\n- water\n\n## Log\n\n### 2026-08-21\n\n"
+                  "- water: 1\n\n## Definitions\n\n- from-a-sync-conflict\n")
+        with self.assertRaises(ValueError):
+            markdown.remove_definition(source, "from-a-sync-conflict")
+        result = markdown.remove_definition(source, "water")
+        self.assertIn("- from-a-sync-conflict", result)
+        self.assertIn("- water: 1", result)
+
+    def test_preserves_everything_it_does_not_understand(self):
+        result = markdown.remove_definition(PreservationTest.MESSY, "exercise")
+        for line in ("tags: [habits]", "<!-- synced from the phone -->",
+                     "Some prose the user typed. Do not touch.",
+                     "- read | goal: lots", "- broken: name",
+                     "- this looks like a bullet but is not a habit line",
+                     "- exercise: lots"):
+            self.assertIn(line, result)
+        self.assertEqual(["water"], [d.name for d in markdown.parse(result).definitions])
+
+    def test_keeps_carriage_returns_on_a_crlf_file(self):
+        source = "# Habits\r\n\r\n## Definitions\r\n\r\n- water | goal: 8\r\n- read\r\n"
+        result = markdown.remove_definition(source, "read")
+        self.assertEqual(source.count("\r\n") - 1, result.count("\r\n"))
+        self.assertIn("- water | goal: 8\r\n", result)
+        self.assertNotIn("- read", result)
+
+    def test_keeps_a_file_without_a_trailing_newline(self):
+        result = markdown.remove_definition("## Definitions\n\n- water\n- read", "read")
+        self.assertEqual("## Definitions\n\n- water", result)
+
+    def test_a_removed_habit_can_be_added_back_with_its_history(self):
+        removed = markdown.remove_definition(SPEC_EXAMPLE, "water")
+        restored = markdown.add_definition(removed, "water", 8)
+        parsed = markdown.parse(restored)
+        self.assertEqual(8, parsed.definition("water").goal)
+        self.assertEqual({"2026-08-21": 5, "2026-08-20": 8}, parsed.history("water"))
+
+
 class DecrementTest(unittest.TestCase):
     """The panel's hidden undo: never creates anything, never goes below 0."""
 

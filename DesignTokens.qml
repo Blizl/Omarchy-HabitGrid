@@ -176,10 +176,37 @@ QtObject {
   readonly property int fontStats: Style.font.caption // 10: the stats line
   readonly property int fontTiny: Math.max(8, Style.font.caption - 1) // 9
 
-  // Motion, in milliseconds. Nothing in the panel animates for longer.
+  // Motion, in milliseconds. No single animation runs for longer than the
+  // longest of these; the change gesture below is the one thing that sequences
+  // two of them (design/DESIGN.md §10, as amended by the feedback spec §9).
   readonly property int quick: 120
   readonly property int tooltipFade: 100
   readonly property int meterSlide: 140
+
+  // ---- The change gesture ------------------------------------------------
+  // Today's cell and the header count are one event in two places, and they
+  // share one clock: the cell reaches its extreme at the same instant the
+  // digits swap. See docs/design/desktop-feedback-spec.md §5.1.
+  readonly property int gestureOut: 100 // to the extreme / the departure
+  readonly property int gestureIn: 150 // home / the arrival
+
+  // How much bigger today's cell gets at the peak of an increment. The phone's
+  // 7-day strip swells 1.12 on a ~40dp tile; this grid's cell is 11px, so
+  // matching the *perceived* motion means 1.45 (≈5px of growth), not the
+  // literal number. Match the vocabulary, not the value.
+  readonly property real pulseSwell: 1.45
+  // ...and how much smaller at the bottom of a decrement. Defined as the
+  // reciprocal so a dip travels exactly as far as a swell.
+  readonly property real pulseDip: 1.0 / pulseSwell // 0.69
+
+  // How far the count travels as it leaves and re-enters. Small enough that
+  // the digits never visually collide with the habit name above them before
+  // opacity reaches 0. 6px at scale 1, the number the spec quotes.
+  readonly property int rollTravel: Style.space(6)
+
+  // Presses closer together than this are a held key, not two decisions:
+  // absorb them rather than restarting the gesture (the spec's §2.3).
+  readonly property int coalesce: 70
 
   // ---- Helpers -----------------------------------------------------------
 

@@ -71,6 +71,233 @@ assert_not_contains "$(cat "$habits_file")" "- exercise:"
 pass "decrement never creates a line for an unlogged habit"
 
 # --------------------------------------------------------------------------
+# add: a new habit definition, which is what the panel's + button runs
+# --------------------------------------------------------------------------
+assert_eq "$("$MARKDOWN_BACKEND" list | json_field canAdd)" "True"
+pass "list advertises that this backend can define new habits"
+
+output="$("$MARKDOWN_BACKEND" add stretch)"
+assert_eq "$(printf '%s' "$output" | json_field name)" "stretch"
+assert_eq "$(printf '%s' "$output" | json_field today)" "0"
+pass "add prints the new habit object"
+
+assert_contains "$(cat "$habits_file")" "- read | goal: 1
+- stretch"
+pass "the definition is appended after the habits already there"
+
+assert_eq "$("$MARKDOWN_BACKEND" list | json_field habits.3.name)" "stretch"
+pass "the new habit is the last chip, not the first"
+
+assert_eq "$("$MARKDOWN_BACKEND" increment stretch | json_field today)" "1"
+pass "the habit it created can be logged straight away"
+
+cp "$habits_file" "$WORK_DIR/before-refused.md"
+
+set +e
+stderr_output="$("$MARKDOWN_BACKEND" add stretch 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_contains "$stderr_output" "already defined"
+pass "a habit that already exists is refused"
+
+# Creating is the one judgement that ignores case, and the refusal names the
+# spelling already in the file so the fix is obvious.
+set +e
+stderr_output="$("$MARKDOWN_BACKEND" add STRETCH 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_contains "$stderr_output" "habit 'stretch' is already defined"
+pass "a habit that differs only in case is refused, naming the one that exists"
+
+set +e
+stderr_output="$("$MARKDOWN_BACKEND" add "goal: 8" 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_contains "$stderr_output" "must not contain"
+pass "a name with a forbidden character is refused"
+
+set +e
+"$MARKDOWN_BACKEND" add "   " >/dev/null 2>&1
+status=$?
+set -e
+assert_exit_code 1 "$status"
+pass "an empty name is refused"
+
+assert_eq "$(diff "$WORK_DIR/before-refused.md" "$habits_file" | wc -l)" "0"
+pass "a refused add leaves the file untouched"
+
+# --------------------------------------------------------------------------
+# add --goal: SPEC's `| goal: N`, which is the only way a habit gets one
+# --------------------------------------------------------------------------
+output="$("$MARKDOWN_BACKEND" add pushups --goal 20)"
+assert_eq "$(printf '%s' "$output" | json_field name)" "pushups"
+assert_eq "$(printf '%s' "$output" | json_field goal)" "20"
+assert_contains "$(cat "$habits_file")" "- pushups | goal: 20"
+pass "add --goal writes the SPEC grammar and reports the goal back"
+
+assert_eq "$("$MARKDOWN_BACKEND" list | json_field habits.4.goal)" "20"
+pass "the goal is read back by list"
+
+assert_eq "$("$MARKDOWN_BACKEND" list | json_field habits.3.goal)" "None"
+pass "a habit added without --goal still has none"
+
+cp "$habits_file" "$WORK_DIR/before-bad-goal.md"
+for bad_goal in "abc" "-3" "" "8.5"; do
+  set +e
+  stderr_output="$("$MARKDOWN_BACKEND" add "goal-test" --goal "$bad_goal" 2>&1 >/dev/null)"
+  status=$?
+  set -e
+  assert_exit_code 1 "$status" "goal [$bad_goal] should be refused"
+  assert_contains "$stderr_output" "goal must be a positive whole number" "goal [$bad_goal]"
+done
+pass "a goal that is not a positive whole number is refused"
+
+# 0 is the one bad goal a user means something by, so it gets its own answer.
+set +e
+stderr_output="$("$MARKDOWN_BACKEND" add "goal-test" --goal 0 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_contains "$stderr_output" "leave it out"
+pass "a goal of 0 is answered with the alternative, not a rule"
+
+assert_eq "$(diff "$WORK_DIR/before-bad-goal.md" "$habits_file" | wc -l)" "0"
+pass "a refused goal leaves the file untouched"
+
+# --------------------------------------------------------------------------
+# set-goal: the panel's `e`, which edits the goal and nothing else
+# --------------------------------------------------------------------------
+assert_eq "$("$MARKDOWN_BACKEND" list | json_field canSetGoal)" "True"
+pass "list advertises that this backend can change goals"
+
+output="$("$MARKDOWN_BACKEND" set-goal pushups 30)"
+assert_eq "$(printf '%s' "$output" | json_field name)" "pushups"
+assert_eq "$(printf '%s' "$output" | json_field goal)" "30"
+assert_contains "$(cat "$habits_file")" "- pushups | goal: 30"
+assert_not_contains "$(cat "$habits_file")" "- pushups | goal: 20"
+pass "set-goal rewrites the goal and reports the habit back"
+
+"$MARKDOWN_BACKEND" set-goal stretch 5 >/dev/null
+assert_contains "$(cat "$habits_file")" "- stretch | goal: 5"
+pass "a habit that had no goal gains one in SPEC's grammar"
+
+assert_eq "$("$MARKDOWN_BACKEND" set-goal stretch 0 | json_field goal)" "None"
+assert_contains "$(cat "$habits_file")" "- stretch
+"
+assert_not_contains "$(cat "$habits_file")" "- stretch | goal"
+pass "a goal of 0 takes the goal off instead of being refused"
+
+"$MARKDOWN_BACKEND" set-goal pushups 20 >/dev/null
+assert_eq "$("$MARKDOWN_BACKEND" set-goal pushups "" | json_field goal)" "None"
+assert_contains "$(cat "$habits_file")" "- pushups
+"
+pass "an empty goal clears it too, the way an emptied field does"
+
+# The habit keeps its place in the list: retargeting is not delete-and-re-add.
+assert_eq "$("$MARKDOWN_BACKEND" list | python3 -c 'import json,sys; print([h["name"] for h in json.load(sys.stdin)["habits"]])')" "['water', 'exercise', 'read', 'stretch', 'pushups']"
+pass "a retargeted habit stays exactly where it was in the chip row"
+
+"$MARKDOWN_BACKEND" set-goal pushups 20 >/dev/null
+assert_contains "$(cat "$habits_file")" "- pushups | goal: 20"
+pass "a cleared goal can be given back"
+
+# A line the user wrote by hand keeps its own spacing: only the goal is ours.
+handwritten="$WORK_DIR/handwritten.md"
+printf '## Definitions\n\n-   Morning  Caf\xc3\xa9  |  goal:  3\n' >"$handwritten"
+"$MARKDOWN_BACKEND" --file "$handwritten" set-goal "Morning  Café" 9 >/dev/null
+assert_contains "$(cat "$handwritten")" "-   Morning  Café | goal: 9"
+pass "only the goal is rewritten; the name keeps its spelling and spacing"
+
+cp "$habits_file" "$WORK_DIR/before-refused-goal.md"
+
+set +e
+stderr_output="$("$MARKDOWN_BACKEND" set-goal nowhere 5 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_contains "$stderr_output" "not defined"
+pass "changing the goal of a habit that is not defined is refused"
+
+for bad_goal in "abc" "-3" "8.5"; do
+  set +e
+  stderr_output="$("$MARKDOWN_BACKEND" set-goal pushups "$bad_goal" 2>&1 >/dev/null)"
+  status=$?
+  set -e
+  assert_exit_code 1 "$status" "goal [$bad_goal] should be refused"
+  assert_contains "$stderr_output" "goal must be a positive whole number" "goal [$bad_goal]"
+done
+pass "a new goal that is not a positive whole number is refused"
+
+set +e
+stderr_output="$("$MARKDOWN_BACKEND" set-goal "bad:name" 5 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_contains "$stderr_output" "must not contain"
+pass "a name with a forbidden character is refused by set-goal too"
+
+set +e
+"$MARKDOWN_BACKEND" set-goal pushups >/dev/null 2>&1
+status=$?
+set -e
+[[ "$status" -ne 0 ]] || fail "set-goal without a goal should fail"
+pass "the goal is required, so a missing argument never silently clears one"
+
+assert_eq "$(diff "$WORK_DIR/before-refused-goal.md" "$habits_file" | wc -l)" "0"
+pass "a refused set-goal leaves the file untouched"
+
+# --------------------------------------------------------------------------
+# remove: the panel's `d`, definition-only
+# --------------------------------------------------------------------------
+assert_eq "$("$MARKDOWN_BACKEND" list | json_field canRemove)" "True"
+pass "list advertises that this backend can undefine habits"
+
+"$MARKDOWN_BACKEND" increment pushups >/dev/null
+"$MARKDOWN_BACKEND" increment pushups >/dev/null
+
+output="$("$MARKDOWN_BACKEND" remove pushups)"
+assert_eq "$(printf '%s' "$output" | json_field name)" "pushups"
+assert_eq "$(printf '%s' "$output" | json_field removed)" "True"
+pass "remove prints the name that is no longer defined"
+
+assert_not_contains "$(cat "$habits_file")" "- pushups | goal: 20"
+assert_contains "$(cat "$habits_file")" "- pushups: 2"
+pass "the definition goes and the logged counts stay"
+
+assert_eq "$("$MARKDOWN_BACKEND" list | python3 -c 'import json,sys; print([h["name"] for h in json.load(sys.stdin)["habits"]])')" "['water', 'exercise', 'read', 'stretch']"
+pass "the removed habit is no longer a chip"
+
+output="$("$MARKDOWN_BACKEND" add pushups --goal 20)"
+assert_eq "$(printf '%s' "$output" | json_field today)" "2"
+pass "adding the habit back restores its history"
+
+cp "$habits_file" "$WORK_DIR/before-refused-remove.md"
+
+set +e
+stderr_output="$("$MARKDOWN_BACKEND" remove nowhere 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_contains "$stderr_output" "not defined"
+pass "removing a habit that is not defined is refused"
+
+set +e
+stderr_output="$("$MARKDOWN_BACKEND" remove "bad:name" 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_contains "$stderr_output" "must not contain"
+pass "a name with a forbidden character is refused by remove too"
+
+assert_eq "$(diff "$WORK_DIR/before-refused-remove.md" "$habits_file" | wc -l)" "0"
+pass "a refused remove leaves the file untouched"
+
+"$MARKDOWN_BACKEND" remove pushups >/dev/null
+
+# --------------------------------------------------------------------------
 # History covers the display window, and nothing older
 # --------------------------------------------------------------------------
 cat >"$habits_file" <<'MARKDOWN'

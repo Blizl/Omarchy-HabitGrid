@@ -203,4 +203,104 @@ assert_eq "$("$MARKDOWN_BACKEND" --file "$HABITS" list --year 2024 \
   | python3 -c 'import json,sys; print(sorted(json.load(sys.stdin)["habits"][1]["history"]))')" "['2024-03-04']"
 pass "the markdown backend filters history to the requested year"
 
+# --------------------------------------------------------------------------
+# A new habit goes to the source that can hold one
+# --------------------------------------------------------------------------
+# Runs last: it grows the habit list every assertion above counts on.
+combined_config
+view="$("$HABITGRID" --date "$TODAY" view)"
+assert_eq "$(printf '%s' "$view" | json_field canAdd)" "True"
+assert_eq "$(printf '%s' "$view" | json_field sources.0.canAdd)" "True"
+assert_eq "$(printf '%s' "$view" | json_field sources.1.canAdd)" "False"
+pass "canAdd is reported per source, and the panel's + needs only one of them"
+
+assert_eq "$("$HABITGRID" --date "$TODAY" add stretch)" "stretch"
+assert_contains "$(cat "$HABITS")" "- stretch"
+assert_not_contains "$(cat "$STATE")" "stretch"
+pass "add routes to the source that takes new habits, not to the first one"
+
+# The markdown source listed second is still the one that can hold a habit.
+write_config <<EOF
+{
+  "sources": [
+    { "backend": "$FAKE_BACKEND", "stateFile": "$STATE" },
+    { "backend": "obsidian-markdown", "file": "$HABITS" }
+  ]
+}
+EOF
+assert_eq "$("$HABITGRID" --date "$TODAY" add posture)" "posture"
+assert_contains "$(cat "$HABITS")" "- posture"
+pass "the writable source is found wherever it sits in the config"
+
+set +e
+message="$("$HABITGRID" --date "$TODAY" add nowhere --source 0 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_not_contains "$(cat "$HABITS")" "- nowhere"
+pass "--source names the source, and a source that cannot add says so"
+
+# --------------------------------------------------------------------------
+# Removing goes to the source that HAS the habit
+# --------------------------------------------------------------------------
+# The config here is still [fake, markdown], so a remove that lands right has
+# to have looked the habit up rather than taken the first writable source.
+assert_eq "$("$HABITGRID" --date "$TODAY" remove posture)" "posture"
+assert_not_contains "$(cat "$HABITS")" "- posture"
+pass "remove finds the source that has the habit, wherever it sits"
+
+# Chips put the loggable markdown source first whatever the config order, so
+# source 0 of the *view* is the markdown one however it was listed.
+view="$("$HABITGRID" --date "$TODAY" view)"
+assert_eq "$(printf '%s' "$view" | json_field sources.0.canRemove)" "True"
+assert_eq "$(printf '%s' "$view" | json_field sources.1.canRemove)" "False"
+assert_eq "$(printf '%s' "$view" | json_field habits.0.canRemove)" "True"
+pass "canRemove is reported per source and per chip"
+
+# Unlike canAdd -- which is about the panel, since a new habit has no source
+# yet -- deleting is always about one habit, so the flag follows the selection.
+assert_eq "$(printf '%s' "$view" | json_field selected)" "water"
+assert_eq "$(printf '%s' "$view" | json_field canRemove)" "True"
+assert_eq "$("$HABITGRID" --date "$TODAY" view --habit coffee --source 0 | json_field canRemove)" "False"
+pass "the panel's canRemove is the selected habit's, not the whole panel's"
+
+# --------------------------------------------------------------------------
+# Retargeting goes to the source that HAS the habit, like removing
+# --------------------------------------------------------------------------
+assert_eq "$(printf '%s' "$view" | json_field sources.0.canSetGoal)" "True"
+assert_eq "$(printf '%s' "$view" | json_field sources.1.canSetGoal)" "False"
+assert_eq "$(printf '%s' "$view" | json_field habits.0.canSetGoal)" "True"
+assert_eq "$(printf '%s' "$view" | json_field canSetGoal)" "True"
+assert_eq "$("$HABITGRID" --date "$TODAY" view --habit coffee --source 0 | json_field canSetGoal)" "False"
+pass "canSetGoal is reported per source and per chip, and follows the selection"
+
+assert_eq "$("$HABITGRID" --date "$TODAY" goal water 4)" "4"
+assert_contains "$(cat "$HABITS")" "- water | goal: 4"
+pass "goal finds the source that has the habit, wherever it sits"
+
+set +e
+message="$("$HABITGRID" --date "$TODAY" goal coffee 5 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_contains "$message" "cannot change goals"
+pass "a habit whose source cannot retarget is left alone, with a reason"
+
+set +e
+message="$("$HABITGRID" --date "$TODAY" remove coffee 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_contains "$message" "cannot remove habits"
+assert_contains "$(cat "$STATE")" "coffee"
+pass "a habit whose source cannot remove is left alone, with a reason"
+
+set +e
+message="$("$HABITGRID" --date "$TODAY" remove water --source 0 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_contains "$(cat "$HABITS")" "- water"
+pass "--source names the source, and the wrong one cannot delete another's habit"
+
 finish

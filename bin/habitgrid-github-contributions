@@ -79,7 +79,7 @@ def main(argv: list[str]) -> int:
                     # No goal: a contribution graph has no target, so the
                     # shading scales against the user's own busiest day.
                     "goal": None,
-                    "today": counts.get(_today().isoformat(), 0),
+                    "today": counts.get(today().isoformat(), 0),
                     "history": counts,
                 }
             ],
@@ -106,15 +106,21 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _today() -> date:
-    """The date the front-end pinned for this refresh, not the wall clock.
+def today() -> date:
+    """The day the plugin considers today, which the contract says to honour.
 
-    Every backend has to honour HABITGRID_TODAY: the panel holds one date
-    across a whole refresh, and an answer for a different day is reported as
-    today's count and overrides the history we sent with it.
+    Every backend has to: the panel holds one date across a whole refresh, and
+    a count answered for a different day is reported as today's and overrides
+    the history sent with it. Only the panel's `--date` and the test suite ever
+    set it; a missing or unreadable value is simply the real date.
     """
     value = os.environ.get("HABITGRID_TODAY")
-    return date.fromisoformat(value) if value else date.today()
+    if not value:
+        return date.today()
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return date.today()
 
 
 def minimum_refresh(override: int | None) -> int:

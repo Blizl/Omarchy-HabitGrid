@@ -64,7 +64,10 @@ Item {
 
   function cellAt(column, row) {
     var week = allWeeks[column]
-    return week ? week[row] : null
+    // `|| null` rather than returning week[row] raw: an out-of-range row --
+    // the -1 the hover starts on, a future slot a short week never filled --
+    // hands back `undefined`, and every caller here tests against null.
+    return (week && week[row]) || null
   }
 
   function indexOf(column, row) {
@@ -157,6 +160,33 @@ Item {
     id: flashTimer
     interval: tokens.quick
     onTriggered: root.flashIndex = -1
+  }
+
+  // The change gesture on today's cell: bigger means more, smaller means less
+  // (docs/design/desktop-feedback-spec.md §5.2). `step` is the signed change,
+  // as passed to the CLI. The motion is performed by `pulseGhost`, a stand-in
+  // that sits over the grid so the real cell never moves -- it is defined down
+  // in `gridArea`, beside the keyboard cursor's ring.
+  //
+  // Deliberately silent on a refused press: the count owns refusal (§2.2), so
+  // if this moved, something was written. `flashToday()` remains the cell's
+  // standalone cue and stays callable on its own.
+  function pulseToday(step) {
+    // No today on screen -- a past year, or no model yet -- so nothing to
+    // pulse. The same guard flashToday() uses.
+    if (todayIndex() < 0) return
+    // Restarting is always safe: the scale animations carry only `to:`, so
+    // they resume from wherever the ghost currently is and never jump. The
+    // reset only matters if a gesture was interrupted from outside (the panel
+    // closing mid-flight), which would otherwise leave a stale scale behind.
+    if (!pulseUp.running && !pulseDown.running) pulseGhost.scale = 1.0
+    if (step > 0) {
+      pulseDown.stop()
+      pulseUp.restart()
+    } else {
+      pulseUp.stop()
+      pulseDown.restart()
+    }
   }
 
   function fillFor(cell) {
@@ -299,6 +329,83 @@ Item {
           color: "transparent"
           border.width: 1
           border.color: tokens.alpha(tokens.focusRing, 0.45)
+        }
+
+        // The change gesture's stand-in for today's cell, drawn over the grid
+        // and driven by root.pulseToday(). Scaling the real cell in place gets
+        // it clipped by the neighbour painted after it, and reaching for `z`
+        // inside a Repeater delegate to fix that is fiddly; a ghost avoids
+        // both and leaves all 371 cells untouched. Same trick as the ring
+        // above. At full swell the 11px square reaches 16px and overlaps its
+        // 3px gaps, so it also has to sit above that ring -- hence the z.
+        Rectangle {
+          id: pulseGhost
+
+          readonly property var todayCell: root.model
+            ? root.cellAt(root.model.todayColumn, root.model.todayRow) : null
+
+          // Nothing to see between gestures, and nothing to see at all when
+          // today is off the window (a past year): the panel does not pulse
+          // there, but a year step landing mid-gesture must not strand this.
+          visible: (pulseUp.running || pulseDown.running) && todayCell !== null
+          // Positioned in model coordinates, like the month labels, so it
+          // still lands exactly on today when a narrow panel drops weeks off
+          // the left -- including mid-animation.
+          x: (root.model ? root.model.todayColumn - root.firstWeek : 0) * tokens.pitch
+          y: (root.model ? root.model.todayRow : 0) * tokens.pitch
+          width: tokens.cell
+          height: tokens.cell
+          radius: tokens.cellRadius
+          // Mirrors the cell's current, truthful fill. It never predicts the
+          // new level: that is a backend judgement, not arithmetic (§7).
+          color: root.fillFor(todayCell)
+          // The registration stroke, held for the whole gesture rather than
+          // flashToday()'s 120ms -- which is why the tick underneath it is
+          // never seen while the ghost is up.
+          border.width: 1
+          border.color: tokens.textPrimary
+          transformOrigin: Item.Center
+          z: 2
+        }
+
+        SequentialAnimation {
+          id: pulseUp
+
+          NumberAnimation {
+            target: pulseGhost
+            property: "scale"
+            to: tokens.pulseSwell
+            duration: tokens.gestureOut
+            easing.type: Easing.OutQuad
+          }
+
+          NumberAnimation {
+            target: pulseGhost
+            property: "scale"
+            to: 1.0
+            duration: tokens.gestureIn
+            easing.type: Easing.OutQuad
+          }
+        }
+
+        SequentialAnimation {
+          id: pulseDown
+
+          NumberAnimation {
+            target: pulseGhost
+            property: "scale"
+            to: tokens.pulseDip
+            duration: tokens.gestureOut
+            easing.type: Easing.OutQuad
+          }
+
+          NumberAnimation {
+            target: pulseGhost
+            property: "scale"
+            to: 1.0
+            duration: tokens.gestureIn
+            easing.type: Easing.OutQuad
+          }
         }
 
         // One MouseArea for the whole grid: 371 squares must not mean 371

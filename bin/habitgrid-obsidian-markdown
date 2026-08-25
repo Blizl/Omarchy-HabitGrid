@@ -11,6 +11,22 @@ your own backend"):
     habitgrid-obsidian-markdown decrement <name>
         -> the updated habit object, after -1 for today (the optional verb
            behind the panel's hidden undo; floors at 0)
+    habitgrid-obsidian-markdown add <name> [--goal N]
+        -> the new habit object, after `- <name>` (or `- <name> | goal: N`) is
+           appended under `## Definitions` (the optional verb behind the
+           panel's + button; `list` advertises it as "canAdd": true)
+    habitgrid-obsidian-markdown remove <name>
+        -> {"name": ..., "removed": true}, after the habit's line is dropped
+           from `## Definitions`. Definition-only: every logged count stays in
+           `## Log`, so re-adding the name brings the whole grid back. The
+           optional verb behind the panel's `d`; `list` advertises it as
+           "canRemove": true.
+    habitgrid-obsidian-markdown set-goal <name> <goal>
+        -> the updated habit object, after the `| goal: N` on the habit's
+           definition line is changed, added, or (for a goal of 0 or an empty
+           one) taken off. Nothing but that line's goal is touched -- the name
+           keeps the spelling it had. The optional verb behind the panel's `e`;
+           `list` advertises it as "canSetGoal": true.
 
 Configuration arrives in the environment, as the contract specifies:
 
@@ -56,7 +72,21 @@ def main(argv: list[str]) -> int:
 
     text = _read_or_seed(path, today)
 
-    if args.command in ("increment", "decrement"):
+    if args.command == "add":
+        name = markdown.validate_name(args.habit)
+        text = _add(path, text, name, args.goal)
+        json.dump(_habit_json(markdown.parse(text), name, today, history_days), sys.stdout)
+    elif args.command == "set-goal":
+        name = markdown.validate_name(args.habit)
+        text = _set_goal(path, text, name, args.goal)
+        json.dump(_habit_json(markdown.parse(text), name, today, history_days), sys.stdout)
+    elif args.command == "remove":
+        name = markdown.validate_name(args.habit)
+        _remove(path, text, name)
+        # There is no habit object left to print: the answer to "what did you
+        # do" is the name that is no longer defined.
+        json.dump({"name": name, "removed": True}, sys.stdout)
+    elif args.command in ("increment", "decrement"):
         text = _apply(args.command, path, text, args.habit.strip(), today)
         habit = _habit_json(markdown.parse(text), args.habit.strip(), today, history_days)
         if habit is None:
@@ -72,7 +102,18 @@ def main(argv: list[str]) -> int:
         ]
         # The file holds every year ever logged, but `history` only carries the
         # requested window -- so say which years exist, for the year stepper.
-        json.dump({"habits": habits, "years": _years_in(parsed)}, sys.stdout)
+        # `canAdd` and `canRemove` are what put the panel's + and its `d` on
+        # screen: unlike `canIncrement` they have to be stated, since a backend
+        # that never heard of a verb cannot be assumed to implement it. They
+        # are three flags rather than one because they are three optional
+        # verbs: a backend written against the contract before `remove` existed
+        # says `canAdd: true` and would fail the moment the panel asked it to
+        # delete, and one written before `set-goal` would fail on `e`.
+        json.dump(
+            {"habits": habits, "years": _years_in(parsed),
+             "canAdd": True, "canRemove": True, "canSetGoal": True},
+            sys.stdout,
+        )
 
     sys.stdout.write("\n")
     return 0
@@ -90,6 +131,25 @@ def build_parser() -> argparse.ArgumentParser:
     for name, help_text in (("increment", "add 1 to"), ("decrement", "subtract 1 from")):
         command = commands.add_parser(name, help=f"{help_text} a habit for today")
         command.add_argument("habit", help="habit name as written under ## Definitions")
+
+    adding = commands.add_parser("add", help="define a new habit")
+    adding.add_argument("habit", help="habit name to add under ## Definitions")
+    # A string, not type=int: argparse's answer to a bad number is a usage
+    # dump, and this one is shown next to a field the user is still typing in.
+    adding.add_argument("--goal", help="times per day to aim for (a positive integer)")
+
+    removing = commands.add_parser(
+        "remove", help="drop a habit's definition, keeping every logged count")
+    removing.add_argument("habit", help="habit name as written under ## Definitions")
+
+    goal_setting = commands.add_parser(
+        "set-goal", help="change, add or clear a habit's daily goal")
+    goal_setting.add_argument("habit", help="habit name as written under ## Definitions")
+    # Required, and a string like `add --goal`: argparse's answer to a bad
+    # number is a usage dump, and this one is shown next to a field the user is
+    # still typing in. Required rather than optional because the argument that
+    # would go missing is the one that means "take the goal away".
+    goal_setting.add_argument("goal", help="times per day to aim for, or 0 to clear the goal")
     return parser
 
 
@@ -124,12 +184,47 @@ def _read_or_seed(path: str, today: date) -> str:
     return text
 
 
+def _add(path: str, text: str, name: str, goal: str | None = None) -> str:
+    """Define a new habit and write the file back. Returns the new text.
+
+    A refused name (empty, containing ':' or '|', already defined) or a refused
+    goal (not a positive whole number) raises before anything is written, so a
+    rejected add leaves the file untouched.
+    """
+    updated = markdown.add_definition(text, name, goal)
+    markdown.write_atomically(path, updated)
+    return updated
+
+
+def _remove(path: str, text: str, name: str) -> str:
+    """Drop a habit's definition and write the file back. Returns the new text.
+
+    Definition-only: `## Log` keeps every count, so defining the habit again
+    later brings its grid back intact. A habit that is not defined raises
+    before anything is written.
+    """
+    updated = markdown.remove_definition(text, name)
+    markdown.write_atomically(path, updated)
+    return updated
+
+
+def _set_goal(path: str, text: str, name: str, goal: str) -> str:
+    """Change a habit's goal and write the file back. Returns the new text.
+
+    A refused goal, or a habit that is not defined, raises before anything is
+    written. A goal that is already what it is asked to be writes nothing at
+    all: the file is in a synced folder, and a no-op rewrite would still cost
+    every other device a pull.
+    """
+    updated = markdown.set_goal(text, name, goal)
+    if updated != text:
+        markdown.write_atomically(path, updated)
+    return updated
+
+
 def _apply(command: str, path: str, text: str, name: str, today: date) -> str:
     """Run one increment/decrement and write the result, if anything changed."""
-    if not name:
-        raise ValueError("habit name must not be empty")
-    if ":" in name or "|" in name:
-        raise ValueError("habit names must not contain ':' or '|'")
+    markdown.validate_name(name)
 
     change = markdown.increment if command == "increment" else markdown.decrement
     updated = change(text, name, today.isoformat())

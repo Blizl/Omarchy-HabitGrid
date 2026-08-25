@@ -14,6 +14,17 @@ nothing about markdown, Obsidian or HTTP.
                                   +1 for today, via the owning backend
   habitgrid decrement <habit> [--source N]
                                   -1 for today (the panel's hidden undo)
+  habitgrid add <habit> [--goal N] [--source N]
+                                  define a new habit, in the source that takes
+                                  new ones (the panel's + button)
+  habitgrid remove <habit> [--source N]
+                                  undefine a habit, in the source that has it.
+                                  Whether history survives is the backend's
+                                  business; the bundled markdown one keeps it.
+  habitgrid goal <habit> <N> [--source N]
+                                  change a habit's daily goal (the panel's
+                                  `e`). A goal of 0, or an empty one, takes the
+                                  goal away and leaves the habit tracked.
   habitgrid config [--json]       the effective configuration, defaults included
   habitgrid backend               path of the first source's backend executable
 
@@ -53,6 +64,9 @@ class LoadedSource:
     backend_path: str
     habits: list = field(default_factory=list)
     can_increment: bool = True
+    can_add: bool = False
+    can_remove: bool = False
+    can_set_goal: bool = False
     years: list = field(default_factory=list)
     error: str = ""
 
@@ -71,6 +85,12 @@ def main(argv: list[str]) -> int:
         return run_config(config, as_json=args.json)
     if args.command in ("increment", "decrement"):
         return run_change(config, today, args.command, args.habit, args.source)
+    if args.command == "add":
+        return run_add(config, today, args.habit, args.goal, args.source)
+    if args.command == "remove":
+        return run_remove(config, today, args.habit, args.source)
+    if args.command == "goal":
+        return run_set_goal(config, today, args.habit, args.goal, args.source)
     if args.command == "list":
         return run_list(config, today, year)
     return run_view(config, today, year, args.habit, args.source)
@@ -95,6 +115,28 @@ def build_parser() -> argparse.ArgumentParser:
         command = commands.add_parser(name, help=f"{help_text} a habit for today")
         command.add_argument("habit", help="habit name")
         command.add_argument("--source", type=int, help="index of the habit's source")
+
+    adding = commands.add_parser("add", help="define a new habit")
+    adding.add_argument("habit", help="name for the new habit")
+    # Forwarded verbatim: the backend that stores the goal is the one that gets
+    # to say what a goal may be, and its refusal is what the panel shows.
+    adding.add_argument("--goal", help="times per day to aim for (a positive integer)")
+    adding.add_argument("--source", type=int, help="index of the source to define it in")
+
+    removing = commands.add_parser("remove", help="undefine an existing habit")
+    removing.add_argument("habit", help="name of the habit to undefine")
+    removing.add_argument("--source", type=int, help="index of the habit's source")
+
+    # `goal` here, `set-goal` at the backend: a command line reads as a noun
+    # and its new value (`habitgrid goal water 8`), while a contract of verbs
+    # -- list, increment, add, remove -- has no room for a bare noun among
+    # them. The two names describe the same one change.
+    goal_setting = commands.add_parser("goal", help="change a habit's daily goal")
+    goal_setting.add_argument("habit", help="name of the habit to retarget")
+    # Forwarded verbatim, like add's --goal: the backend that stores the goal
+    # is the one that gets to say what a goal may be.
+    goal_setting.add_argument("goal", help="times per day to aim for, or 0 to clear the goal")
+    goal_setting.add_argument("--source", type=int, help="index of the habit's source")
 
     config = commands.add_parser("config", help="show the effective configuration")
     config.add_argument("--json", action="store_true", help="machine-readable output")
@@ -194,6 +236,146 @@ def choose_source_for(config, today: date, name: str, source_index: int | None):
     return None, f"no source has a habit called {name}"
 
 
+def run_add(config, today: date, habit: str, goal: str | None,
+            source_index: int | None) -> int:
+    """add: define a new habit, then print the name the backend stored."""
+    name = habit.strip()
+    if not name:
+        print("habitgrid: habit name must not be empty", file=sys.stderr)
+        return 2
+
+    source, problem = choose_source_for_add(config, today, source_index)
+    if source is None:
+        print(f"habitgrid: {problem}", file=sys.stderr)
+        return 1
+
+    # Only passed when there is one: a backend that predates goals still
+    # handles a plain `add`, and only a user who asked for a goal meets an
+    # older backend's complaint about the flag.
+    arguments = ["add", name] + (["--goal", goal] if goal is not None else [])
+    backend_path = configuration.resolve_backend(source.backend, PLUGIN_DIR)
+    payload, error = call_backend(source, backend_path, today, arguments)
+    if error:
+        print(f"habitgrid: {error}", file=sys.stderr)
+        return 1
+
+    stored = payload.get("name") if isinstance(payload, dict) else None
+    print(stored if isinstance(stored, str) and stored.strip() else name)
+    return 0
+
+
+def run_remove(config, today: date, habit: str, source_index: int | None) -> int:
+    """remove: undefine a habit, then print the name that is now gone."""
+    name = habit.strip()
+    if not name:
+        print("habitgrid: habit name must not be empty", file=sys.stderr)
+        return 2
+
+    source, problem = choose_source_owning(
+        config, today, name, source_index,
+        lambda loaded: loaded.can_remove, "cannot remove habits")
+    if source is None:
+        print(f"habitgrid: {problem}", file=sys.stderr)
+        return 1
+
+    backend_path = configuration.resolve_backend(source.backend, PLUGIN_DIR)
+    payload, error = call_backend(source, backend_path, today, ["remove", name])
+    if error:
+        print(f"habitgrid: {error}", file=sys.stderr)
+        return 1
+
+    removed = payload.get("name") if isinstance(payload, dict) else None
+    print(removed if isinstance(removed, str) and removed.strip() else name)
+    return 0
+
+
+def run_set_goal(config, today: date, habit: str, goal: str,
+                 source_index: int | None) -> int:
+    """goal: retarget a habit, then print the goal that is now in effect."""
+    name = habit.strip()
+    if not name:
+        print("habitgrid: habit name must not be empty", file=sys.stderr)
+        return 2
+
+    source, problem = choose_source_owning(
+        config, today, name, source_index,
+        lambda loaded: loaded.can_set_goal, "cannot change goals")
+    if source is None:
+        print(f"habitgrid: {problem}", file=sys.stderr)
+        return 1
+
+    backend_path = configuration.resolve_backend(source.backend, PLUGIN_DIR)
+    payload, error = call_backend(source, backend_path, today, ["set-goal", name, goal])
+    if error:
+        print(f"habitgrid: {error}", file=sys.stderr)
+        return 1
+
+    # 0 for "no goal", which is also how you ask for one to be taken away: the
+    # answer to `goal water 0` is `0`, and feeding it back changes nothing.
+    stored = payload.get("goal") if isinstance(payload, dict) else None
+    print(stored if isinstance(stored, int) and not isinstance(stored, bool) else 0)
+    return 0
+
+
+def choose_source_owning(config, today: date, name: str, source_index: int | None,
+                         permits, refusal: str):
+    """Which source should apply a change to the habit it already has.
+
+    Unlike `add` -- which goes to whichever source *takes* new habits -- both
+    `remove` and `goal` have to find the source that already holds this one, so
+    this is `increment`'s lookup with an advertised flag in place of
+    `canIncrement`. There is no single-source shortcut either: these flags have
+    to be stated, so a lone GitHub source must be told apart from a lone
+    markdown one before the panel is allowed to think anything can be changed.
+
+    Returns (source, why it cannot).
+    """
+    if source_index is not None:
+        for source in config.sources:
+            if source.index == source_index:
+                return source, ""
+        return None, f"there is no source {source_index}"
+
+    holder = ""
+    for loaded in load_sources(config, today, None):
+        if not any(habit.name == name for habit in loaded.habits):
+            continue
+        if permits(loaded):
+            return loaded.source, ""
+        holder = loaded.source.backend
+
+    if holder:
+        return None, f"the {holder} source {refusal}"
+    return None, f"no source has a habit called {name}"
+
+
+def choose_source_for_add(config, today: date, source_index: int | None):
+    """Which source a new habit goes into. Returns (source, why it cannot).
+
+    There is no habit to look up yet, so unlike `increment` the answer cannot
+    come from the data: it is the first source that says it takes new habits
+    (`canAdd` in its `list` output). An explicit index still wins, so a config
+    with two writable sources never has to be guessed at.
+    """
+    if source_index is not None:
+        for source in config.sources:
+            if source.index == source_index:
+                return source, ""
+        return None, f"there is no source {source_index}"
+
+    loaded = load_sources(config, today, None)
+    for candidate in loaded:
+        if candidate.can_add:
+            return candidate.source, ""
+
+    # A source that could not even be run is the likelier reason for "nowhere
+    # to put it" than a genuinely read-only config, so lead with its message.
+    for candidate in loaded:
+        if candidate.error:
+            return None, candidate.error
+    return None, "no configured source can create habits"
+
+
 def run_config(config, as_json: bool) -> int:
     document = config.to_dict()
     for entry in document["sources"]:
@@ -242,6 +424,9 @@ def load_sources(config, today: date, year: int | None) -> list[LoadedSource]:
                 backend_path=backend_path,
                 habits=display.normalize(payload, today) if payload else [],
                 can_increment=can_increment(payload),
+                can_add=can_add(payload),
+                can_remove=can_remove(payload),
+                can_set_goal=can_set_goal(payload),
                 years=reported_years(payload),
                 error=error,
             )
@@ -270,6 +455,41 @@ def can_increment(payload) -> bool:
     if not isinstance(payload, dict):
         return True
     return payload.get("canIncrement") is not False
+
+
+def can_add(payload) -> bool:
+    """Whether the backend can define new habits, not just count existing ones.
+
+    The opposite default to `canIncrement`: a backend has to say `canAdd: true`
+    before the panel offers its + button. `increment` has always been part of
+    the contract, so silence there means yes; `add` has not, so silence means
+    an implementation that would simply fail on the verb.
+    """
+    return isinstance(payload, dict) and payload.get("canAdd") is True
+
+
+def can_remove(payload) -> bool:
+    """Whether the backend can undefine a habit it already has.
+
+    Its own flag rather than a second reading of `canAdd`, because `add` and
+    `remove` are two optional verbs: a backend written when only `add` existed
+    reports `canAdd: true` truthfully, and reusing that flag would have the
+    panel offer a delete which then dies on an unknown verb. Like `canAdd`, and
+    unlike `canIncrement`, silence means no.
+    """
+    return isinstance(payload, dict) and payload.get("canRemove") is True
+
+
+def can_set_goal(payload) -> bool:
+    """Whether the backend can change the goal on a habit it already has.
+
+    A third flag rather than a reading of the other two, for the reason there
+    were two in the first place: these are optional verbs, and a backend that
+    implements `add` and `remove` has said nothing whatever about `set-goal`.
+    One flag per verb is the only rule under which an older backend never meets
+    a key it cannot answer. Like `canAdd`, silence means no.
+    """
+    return isinstance(payload, dict) and payload.get("canSetGoal") is True
 
 
 def call_backend(source, backend_path: str, today: date, arguments: list[str]):
@@ -353,10 +573,16 @@ def build_view(config, today: date, year: int | None, loaded: list[LoadedSource]
                 "index": source.source.index,
                 "backend": source.source.backend,
                 "canIncrement": source.can_increment,
+                "canAdd": source.can_add,
+                "canRemove": source.can_remove,
+                "canSetGoal": source.can_set_goal,
                 "error": source.error,
             }
             for source in loaded
         ],
+        # One flag for the whole panel: the + button does not belong to the
+        # selected habit, it belongs to wherever a new habit could go.
+        "canAdd": any(source.can_add for source in loaded),
         "warnings": list(config.warnings),
         "errors": errors,
         # A single string for the simple case; `errors` has the detail.
@@ -364,6 +590,11 @@ def build_view(config, today: date, year: int | None, loaded: list[LoadedSource]
         "selected": chosen[1].name if chosen else "",
         "selectedSource": chosen[0].source.index if chosen else -1,
         "canIncrement": bool(chosen and chosen[0].can_increment),
+        # Unlike `canAdd`, deleting is always about one habit in particular, so
+        # this flag -- like `canIncrement` -- describes the selected one. So
+        # does retargeting: `e` edits the goal of the habit on screen.
+        "canRemove": bool(chosen and chosen[0].can_remove),
+        "canSetGoal": bool(chosen and chosen[0].can_set_goal),
         "habits": [
             summarize_entry(source, habit, today, year) for source, habit in entries
         ],
@@ -376,6 +607,8 @@ def summarize_entry(source: LoadedSource, habit, today: date, year: int | None) 
     summary["source"] = source.source.index
     summary["backend"] = source.source.backend
     summary["canIncrement"] = source.can_increment
+    summary["canRemove"] = source.can_remove
+    summary["canSetGoal"] = source.can_set_goal
     return summary
 
 

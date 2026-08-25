@@ -29,6 +29,11 @@ DEFAULT_HABITS_FILE = "~/Obsidian/2026_Notes_Sync/Habits.md"
 DEFINITIONS_HEADING = "Definitions"
 LOG_HEADING = "Log"
 
+# SPEC's only normative restriction on a habit name: ':' and '|' would both be
+# ambiguous in a log line, so a name may not contain either. Everything else,
+# including non-ASCII, is a valid name.
+FORBIDDEN_NAME_CHARACTERS = (":", "|")
+
 # `- <name>` or `- <name> | goal: <positive integer>`. The name is everything
 # before the optional pipe; SPEC forbids ':' and '|' inside a name because both
 # would be ambiguous in a log line.
@@ -37,6 +42,14 @@ LOG_HEADING = "Log"
 # split on LF only, so every line of such a file still carries its CR.
 DEFINITION_RE = re.compile(r"^-[ \t]+(?P<body>\S.*?)[ \t\r]*$")
 GOAL_RE = re.compile(r"^goal:[ \t]*(?P<goal>\d+)$")
+
+# What a goal typed by a human may look like before we believe it. ASCII only:
+# `int()` accepts several Unicode digit families and we would rather refuse an
+# ambiguous "8" than write one nobody can read back.
+DIGITS_RE = re.compile(r"[0-9]+")
+
+GOAL_MESSAGE = "goal must be a positive whole number, like 8"
+ZERO_GOAL_MESSAGE = "a goal of 0 is the same as no goal -- leave it out"
 
 # `- <name>: <non-negative integer>`
 ENTRY_RE = re.compile(r"^-[ \t]+(?P<name>[^:|]*[^:|\s])[ \t]*:[ \t]*(?P<count>\d+)[ \t\r]*$")
@@ -91,6 +104,20 @@ class HabitFile:
     def definition(self, name: str) -> Definition | None:
         for definition in self.definitions:
             if definition.name == name:
+                return definition
+        return None
+
+    def definition_like(self, name: str) -> Definition | None:
+        """The first definition whose name differs from `name` only in case.
+
+        Reading is exact and stays exact: `Water` and `water` are two habits to
+        this parser, because they are two habits to SPEC and to every log line
+        already written. This is for *creating* one, where the same two strings
+        almost never mean two intentions -- see `add_definition`.
+        """
+        folded = name.casefold()
+        for definition in self.definitions:
+            if definition.name.casefold() == folded:
                 return definition
         return None
 
@@ -356,6 +383,182 @@ def seed_text(today: str) -> str:
     )
 
 
+def validate_name(name: str) -> str:
+    """The habit name as it will be written, or ValueError saying why it cannot.
+
+    The rule is SPEC's and nothing more: a name is what the user typed with the
+    surrounding whitespace trimmed, it may not be empty, and it may not contain
+    ':' or '|'. Case is *not* folded -- `Water` is stored as `Water`, and the
+    parser will only ever match it as `Water`. Whether a file should hold both
+    spellings at once is `add_definition`'s judgement, not this one's.
+    """
+    cleaned = name.strip()
+    if not cleaned:
+        raise ValueError("habit name must not be empty")
+    if any(character in cleaned for character in FORBIDDEN_NAME_CHARACTERS):
+        raise ValueError("habit names must not contain ':' or '|'")
+    if "\n" in cleaned or "\r" in cleaned:
+        # A definition is one bullet on one line; a second line would silently
+        # become unrecognised text sitting under `## Definitions`.
+        raise ValueError("habit names must be a single line")
+    return cleaned
+
+
+def validate_goal(raw, clearable: bool = False) -> int | None:
+    """The goal as it will be written, or None for a habit without one.
+
+    Accepts whatever a caller plausibly holds: None for "no goal", an int, or
+    the digits a user typed into a field. SPEC's grammar is
+    `| goal: <positive integer>` and nothing else, so a goal we cannot write
+    that way is refused here -- writing it anyway would produce a line the
+    parser then quietly ignores, and a habit that silently loses its goal is
+    worse than one that refuses to be created.
+
+    `clearable` is what tells the two callers apart, and only 0 and an empty
+    field can tell. Naming a *new* habit, "0 times a day" is a mistake with an
+    obvious fix, so it is refused by pointing at the fix: leave the goal out.
+    Editing an existing one, that same 0 is the fix -- "no goal" is a state the
+    habit can now be moved into, and clearing the field is how anyone would
+    expect to say so -- so it returns None and `set_goal` drops the ` | goal: N`
+    off the line. Everything else about a goal is the same rule either way.
+    """
+    if raw is None:
+        return None
+    # bool is an int in Python, and `True` is not a goal of 1.
+    if isinstance(raw, bool):
+        raise ValueError(GOAL_MESSAGE)
+    if isinstance(raw, int):
+        value = raw
+    else:
+        text = str(raw).strip()
+        if clearable and text == "":
+            return None  # a field the user emptied is a goal they took off
+        if not DIGITS_RE.fullmatch(text):
+            raise ValueError(GOAL_MESSAGE)
+        value = int(text)
+    if value == 0:
+        if clearable:
+            return None
+        raise ValueError(ZERO_GOAL_MESSAGE)
+    if value < 0:
+        raise ValueError(GOAL_MESSAGE)
+    return value
+
+
+def add_definition(text: str, name: str, goal=None) -> str:
+    """Return `text` with `- name` added under the first `## Definitions`.
+
+    With a goal it writes SPEC's `- name | goal: N` instead, which is the only
+    way a habit ever gets one: "8 times a day" is the habit, not a setting
+    attached to it afterwards.
+
+    The new habit lands *after* the last bullet of that section, because
+    definition order is what the chip row and every other picker show: adding
+    one must not renumber the habits already there.
+
+    A file with no `## Definitions` heading gets one -- above `## Log` when
+    there is a log, so the file keeps SPEC's canonical order, and at the end
+    otherwise. Raises ValueError for a name SPEC forbids, a goal SPEC forbids,
+    and a habit that is already defined; the caller has better words for the
+    user than a file quietly gaining a second `- water`.
+
+    "Already defined" is the one judgement here that ignores case. Everything
+    that *reads* this file matches names exactly -- it has to, since every log
+    line was written against an exact name -- but somebody typing `Water` at a
+    file that already has `water` has not decided to track two things, they
+    have mistyped one, and two chips a letter apart is a worse outcome than a
+    refusal. The message names the spelling that already exists, so the fix is
+    obvious. The phone app refuses the same way, and a habit that means to be
+    a second habit can still be `Water intake`.
+    """
+    cleaned = validate_name(name)
+    # Before parse(), let alone before any write: a refused goal must leave the
+    # file exactly as it was, like a refused name does.
+    target = validate_goal(goal)
+    parsed = parse(text)
+    existing = parsed.definition_like(cleaned)
+    if existing is not None:
+        raise ValueError(f"habit '{existing.name}' is already defined")
+
+    lines = list(parsed.lines)
+    ends_with_newline = parsed.ends_with_newline
+
+    heading_index = _find_heading(lines, DEFINITIONS_HEADING, 2)
+    if heading_index < 0:
+        lines, ends_with_newline, heading_index = _insert_definitions_heading(
+            lines, ends_with_newline
+        )
+
+    return _join(_append_definition(lines, heading_index, cleaned, target), ends_with_newline)
+
+
+def remove_definition(text: str, name: str) -> str:
+    """Return `text` with `- name` dropped from the first `## Definitions`.
+
+    Definition-only, deliberately: every log line stays exactly where it is, so
+    the habit's whole grid comes back if it is ever defined again. "I am not
+    tracking this any more" and "this never happened" are different requests,
+    and only the first is one a panel should be able to answer.
+
+    Exactly one line goes -- the *first* definition of that name, matching the
+    first-occurrence rule reads follow -- plus at most one blank line that
+    would otherwise have doubled up where the bullet stood. A habit that is not
+    defined raises ValueError rather than silently doing nothing, because the
+    caller has just been told to delete something.
+    """
+    cleaned = validate_name(name)
+    parsed = parse(text)
+    definition = parsed.definition(cleaned)
+    if definition is None:
+        raise ValueError(f"habit '{cleaned}' is not defined")
+
+    lines = list(parsed.lines)
+    index = definition.line_index
+    del lines[index]
+
+    # Taking a line out must not leave two blank lines where there was one: a
+    # bullet `add_definition` slipped between two blanks has to be able to
+    # leave again without thickening the gap it sat in.
+    if 0 < index < len(lines) and lines[index - 1].strip() == "" and lines[index].strip() == "":
+        del lines[index]
+
+    return _join(lines, parsed.ends_with_newline)
+
+
+def set_goal(text: str, name: str, goal) -> str:
+    """Return `text` with habit `name`'s goal changed, added, or taken away.
+
+    Only the goal moves. The name keeps the exact spelling, spacing and casing
+    it already has in the file -- `-   Morning  Café  | goal: 3` comes back as
+    `-   Morning  Café | goal: 5`, not as a canonically rewritten bullet --
+    because that line is the user's, and every log line ever written matches
+    that spelling. This is the difference between editing a habit's goal and
+    deleting the habit to add it back with a different one.
+
+    A goal of 0, or an empty one, clears it: the ` | goal: N` comes off and the
+    habit stays exactly where it is in the list, tracked, and levelled against
+    its own typical day instead of a target. Adding a goal to a habit that has
+    none appends SPEC's canonical ` | goal: N`, since there is no previous
+    spelling of it to preserve.
+
+    Raises ValueError for a name SPEC forbids, a goal SPEC forbids, and a habit
+    that is not defined -- the caller has been told to change something, and
+    silently changing nothing is the one answer that cannot be acted on.
+    """
+    cleaned = validate_name(name)
+    # Before parse(), like `add_definition`: a refused goal leaves the file
+    # exactly as it was rather than half-edited.
+    target = validate_goal(goal, clearable=True)
+    parsed = parse(text)
+    definition = parsed.definition(cleaned)
+    if definition is None:
+        raise ValueError(f"habit '{cleaned}' is not defined")
+
+    lines = list(parsed.lines)
+    lines[definition.line_index] = _with_goal(lines[definition.line_index], target)
+    return _join(lines, parsed.ends_with_newline)
+
+
 def increment(text: str, name: str, day: str) -> str:
     """Return `text` with habit `name` on `day` counted one higher.
 
@@ -419,6 +622,101 @@ def _entry_line(name: str, count: int, previous_line: str = "") -> str:
     """`- name: count`, keeping a CR if the file uses CRLF endings."""
     carriage_return = "\r" if previous_line.endswith("\r") else ""
     return f"- {name}: {count}{carriage_return}"
+
+
+def _definition_line(name: str, previous_line: str = "", goal: int | None = None) -> str:
+    """`- name`, or `- name | goal: N`, keeping a CR on a CRLF file."""
+    carriage_return = "\r" if previous_line.endswith("\r") else ""
+    target = f" | goal: {goal}" if goal else ""
+    return f"- {name}{target}{carriage_return}"
+
+
+def _with_goal(line: str, goal: int | None) -> str:
+    """One definition line with its goal replaced, added, or removed.
+
+    Everything that is not the goal is copied through byte for byte: the bullet
+    and the indentation in front of the name, the name itself, and whatever
+    trailing whitespace or CR the line ends with. Only the part a `|`
+    introduces is ours -- the user never wrote it in their own hand, we did.
+
+    The caller has already established that this line parsed as a definition,
+    so the match cannot fail.
+    """
+    match = DEFINITION_RE.match(line)
+    assert match is not None  # the parser found a Definition here
+    body = match.group("body")
+    prefix = line[: match.start("body")]  # "- ", with its exact spacing
+    suffix = line[match.end("body"):]  # trailing spaces and a CR, if any
+
+    # `body` already ends at its last non-space character, so a goal-less line
+    # is its own name; a line with a goal keeps the name up to the pipe.
+    name_part, pipe, _ = body.partition("|")
+    kept = name_part.rstrip(" \t") if pipe else body
+
+    target = f" | goal: {goal}" if goal else ""
+    return f"{prefix}{kept}{target}{suffix}"
+
+
+def _insert_definitions_heading(
+    lines: list[str], ends_with_newline: bool
+) -> tuple[list[str], bool, int]:
+    """Give a file with no `## Definitions` one. Returns the heading's index.
+
+    SPEC's canonical order is Definitions before Log, so a file that already
+    has a log gets the heading directly above it rather than at the end, where
+    the definitions would read as belonging to the last date section.
+    """
+    lines = list(lines)
+    log_index = _find_heading(lines, LOG_HEADING, 2)
+
+    if log_index < 0:
+        if lines and lines[-1].strip() != "":
+            lines.append("")
+        lines.append(f"## {DEFINITIONS_HEADING}")
+        # A file we just appended a heading to always ends with a newline.
+        return lines, True, len(lines) - 1
+
+    block = [f"## {DEFINITIONS_HEADING}", ""]
+    if log_index > 0 and lines[log_index - 1].strip() != "":
+        block.insert(0, "")  # headings are separated by a blank line
+    lines[log_index:log_index] = block
+    return lines, ends_with_newline, log_index + (1 if block[0] == "" else 0)
+
+
+def _append_definition(lines: list[str], heading_index: int, name: str,
+                       goal: int | None = None) -> list[str]:
+    """Add `- name` after the last bullet of the definitions section."""
+    lines = list(lines)
+    end = _section_end(lines, heading_index + 1, 2)
+
+    # The last bullet, not the last line: a note the user left under the list
+    # should stay under the list, and a new habit belongs with the others.
+    last_bullet = None
+    for index in range(heading_index + 1, end):
+        if DEFINITION_RE.match(lines[index]):
+            last_bullet = index
+
+    if last_bullet is not None:
+        insert_at = last_bullet + 1
+        block = [_definition_line(name, lines[last_bullet], goal)]
+    elif heading_index + 1 < end and lines[heading_index + 1].strip() == "":
+        # A section with no habits yet, already carrying the canonical blank
+        # line under its heading: the bullet goes after that blank line.
+        insert_at = heading_index + 2
+        block = [_definition_line(name, "", goal)]
+    else:
+        insert_at = heading_index + 1
+        block = ["", _definition_line(name, "", goal)]
+
+    lines[insert_at:insert_at] = block
+
+    # Sections are separated by a blank line, so a bullet must never end up
+    # touching the heading of whatever comes next.
+    after_block = insert_at + len(block)
+    if after_block < len(lines) and _heading_level(lines[after_block]) > 0:
+        lines.insert(after_block, "")
+
+    return lines
 
 
 def _insert_date_section(

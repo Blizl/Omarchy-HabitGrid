@@ -112,17 +112,84 @@ Switch the path back to your own file when you have seen enough.
 | `j` `k` or `↑` `↓` | move the cell cursor a day, showing that day's value |
 | `w` `b` | move the cell cursor a week |
 | `Enter` / `Space` / `+` | **+1 today** for the selected habit |
-| `x` | −1 today, floored at zero — the undo for a mis-tapped `+1` |
+| `x` | −1 today — the undo for a mis-tapped `+1`. At zero the count visibly refuses rather than doing nothing |
 | `1`–`9` | jump to the *n*th habit |
 | `[` `]` | previous / next habit, cycling |
 | `H` `L` | previous / next **year** |
 | `0` | back to the rolling past year |
+| `n` | **new habit** — type a name, `Enter` creates it, `Esc` backs out |
+| `e` | **edit the goal** of the selected habit — type a number, `Enter` saves, empty or `0` clears it |
+| `d` | **delete** the selected habit — asks first; `Enter` confirms, `Esc` keeps |
 | `Esc` | close |
 
 With the mouse: click a chip to switch habits, click **+1** or today's square to
 log, hover any square for its exact value. Right-clicking today is the same
 undo as `x`. Middle-clicking the bar icon re-reads the file without opening
 anything, and the icon lights up once every habit has been logged today.
+
+Every change answers in the same frame: today's square swells on a `+1` and
+dips on an `x`, and the header's count rolls the same way — bigger means more,
+smaller means less. The number moves on the keystroke rather than after the
+file has been written, so holding `+` climbs smoothly and a press that lands
+while a write is still going is queued rather than dropped. The **grid** never
+guesses: its colours change only once the file has been re-read, so if a square
+moved, something was written.
+
+### Adding a habit without leaving the panel
+
+The `+` at the end of the graph — or the `n` key — turns the end of the chip
+row into a field you type a name into. `Enter` writes `- <name>` to your habit
+file, the chip appears and is selected; `Esc` leaves nothing behind. A name may
+not contain `:` or `|`, and a habit you already have is refused rather than
+written twice — **including one that differs only in case**, so typing `Water`
+at a file that has `water` answers "habit 'water' is already defined" instead
+of leaving you with two chips a letter apart. Either way the reason appears
+next to the field.
+
+**A goal goes in the same field.** Type `water | goal: 8` — or just
+`water | 8` — and the habit is created with a target of eight times a day,
+written to the file as SPEC's `- water | goal: 8`. Without one the habit is
+still tracked; it just scales its colours against your own typical day instead
+of a target. A goal has to be a positive whole number, and the reason a
+particular one was refused appears next to the field like any other.
+
+The `+` is only there when a source can hold a new habit, so a panel showing
+nothing but a GitHub calendar does not offer it.
+
+### Changing a goal without leaving the panel
+
+`e` edits the goal where you read it. The header's `6 / 8` becomes `6 / [8]`
+with the number selected: type `12`, press `Enter`, and the line in your file
+becomes `- water | goal: 12`. `Esc` leaves it alone.
+
+**Clear the field — or type `0` — and the goal comes off.** The habit stays
+exactly where it is, with all of its history, and goes back to scaling its
+colours against your own typical day. A habit that never had a goal can be
+given one the same way, without deleting and re-creating it.
+
+Nothing but the goal is rewritten. If your definition line is
+`-   Morning  Café  |  goal:  3`, the name keeps its indentation, its double
+space and its capital M — only the `| goal: N` is HabitGrid's to touch, which
+is also why every `- Morning  Café: 2` in the log still matches afterwards.
+
+`e` is offered only for a habit whose source can change goals, and not while
+you are looking at a past year.
+
+### Deleting a habit without leaving the panel
+
+`d` asks — the header turns into **Delete water? · its history stays in the
+file**, the chip goes red, and the footer offers `⏎ delete · esc keep`. `Enter`
+deletes; `Esc`, or any other key, keeps. One keystroke never deletes anything,
+which is why there is no button for it — the same reason `x` has none.
+
+What it deletes is **the definition, not the history**. The `- water` line
+leaves your `## Definitions` list and every `- water: 6` in the log stays
+exactly where it is, so adding the habit back later brings the whole graph back
+with it. The panel then selects the next chip along, or falls into the empty
+state if that was the last habit.
+
+`d` is offered only for a habit whose source can undefine one, and not while
+you are looking at a past year.
 
 ### Looking at a past year
 
@@ -201,6 +268,18 @@ Three promises about that file:
 Edit the `## Definitions` list in Obsidian. Add a line, and the chip appears.
 Delete a line, and the chip goes away — the history stays in the log, so
 putting the habit back brings its graph back with it.
+
+Adding, retargeting and deleting are also keys. The `+` at the end of the
+graph (or `n`) appends a `- <name>` line — `- <name> | goal: N` if you typed a
+goal — at the end of the list, and touches nothing else in the file. `e`
+rewrites the `| goal: N` on one line and leaves the rest of it, including the
+name's own spelling, byte for byte. `d` asks first and then takes that one line
+back out, leaving the log intact. `bin/habitgrid add <name> [--goal N]`,
+`bin/habitgrid goal <name> <N>` and `bin/habitgrid remove <name>` do the same
+from a terminal.
+
+Renaming stays in Obsidian, where a text editor is better at it than a panel —
+and where you can decide whether the log lines should follow the new name.
 
 ### 4. Syncing
 
@@ -302,6 +381,11 @@ the same panel through Catppuccin, Nord, Catppuccin Latte and Rose Pine. Only
 the light and dark variants of the green ramp swap, following the theme's own
 lightness.
 
+With the panel open, a theme change crossfades rather than jumps: the whole
+palette eases across together over about 400ms. Set
+`HABITGRID_THEME_TRANSITION=none` in the shell's environment if you would
+rather it switched instantly.
+
 If you would rather the squares matched your accent, set `"palette": "theme"`:
 
 ```json
@@ -382,6 +466,11 @@ bin/habitgrid list                 # every habit: today, streak, best, total
 bin/habitgrid list --year 2025     # the same, for one year
 bin/habitgrid increment water      # +1 for today, prints the new count
 bin/habitgrid decrement water      # -1, floored at zero
+bin/habitgrid add stretch          # define a new habit, prints its name
+bin/habitgrid add water --goal 8   # ...with a target of 8 times a day
+bin/habitgrid goal water 12        # retarget an existing habit
+bin/habitgrid goal water 0         # ...or take its goal off, keeping the habit
+bin/habitgrid remove stretch       # undefine it again, keeping its history
 bin/habitgrid view --habit water   # the exact JSON the panel renders
 bin/habitgrid config               # the effective configuration
 bin/habitgrid backend              # which executable would run
@@ -389,13 +478,17 @@ bin/habitgrid backend              # which executable would run
 
 `--date YYYY-MM-DD` pretends it is another day, `--config PATH` uses another
 config file, and `--source N` picks which source a habit belongs to when two
-of them use the same name.
+of them use the same name. `add` takes `--source N` too, for a config with more
+than one writable source; without it the habit goes to the first source that
+says it can hold one. `remove` and `goal` are the other way round: they go to
+the source that *has* the habit, and say so when no source does.
 
 ---
 
 ## Writing your own backend
 
-A backend is an executable implementing two verbs. Point `backend` at its
+A backend is an executable implementing two verbs — `list` and `increment` —
+plus any of four optional ones it has an answer for. Point `backend` at its
 absolute path and it is in charge of everything the panel shows.
 
 ### `<backend> list`
@@ -405,6 +498,9 @@ Print one JSON object on stdout and exit 0:
 ```json
 {
   "canIncrement": true,
+  "canAdd": true,
+  "canRemove": true,
+  "canSetGoal": true,
   "years": [2026, 2025, 2024],
   "habits": [
     {
@@ -426,6 +522,9 @@ Print one JSON object on stdout and exit 0:
 | `habits[].today` | non-negative integer | no | Today's count. Absent falls back to `history[today]`, then 0. |
 | `habits[].history` | object | yes | `{"YYYY-MM-DD": count}` covering the display window. Only days with data need to appear. |
 | `canIncrement` | boolean | no | `false` hides the `+1` button and makes the increment keys inert for this source's chips. Anything else, including absent, means writes are accepted. |
+| `canAdd` | boolean | no | `true` — and only a literal `true` — puts the panel's `+` on screen and lets `habitgrid add` route new habits here. The opposite default to `canIncrement`: `increment` has always been part of the contract, `add` has not, so silence means "does not implement it". |
+| `canRemove` | boolean | no | `true` — and only a literal `true` — offers the panel's `d` for this source's chips. Its own flag rather than a second reading of `canAdd`, because they are two optional verbs: a backend that implements `add` and not `remove` says `canAdd: true` truthfully, and must not be asked to delete. |
+| `canSetGoal` | boolean | no | `true` — and only a literal `true` — offers the panel's `e` for this source's chips. One flag per optional verb, for the same reason: implementing `add` and `remove` says nothing whatever about `set-goal`. |
 | `years` | array of integers | no | Years you hold data for beyond the window you just sent, for the year stepper. Without it the stepper only offers years the visible history happens to touch. |
 
 ### `<backend> list --year YYYY`
@@ -454,6 +553,76 @@ same shape as one element of `habits` — and exit 0:
 
 The same, one lower, floored at zero. Backends that do not implement it exit
 non-zero and the panel reports that; nothing else breaks.
+
+### `<backend> add <name> [--goal N]` (optional)
+
+Define a habit that does not exist yet — no counts — and print **the new habit
+object**, the same shape as one element of `habits`:
+
+```json
+{ "name": "stretch", "goal": null, "today": 0, "history": {} }
+```
+
+`--goal N` is passed only when the user asked for one, so a backend that
+predates goals still handles a plain `add`. `N` arrives as text, unvalidated:
+you are the one storing it, so you are the one who decides what a goal may be.
+
+Only offered to backends whose `list` says `"canAdd": true`. Refuse anything
+you cannot store, non-zero and on stderr, rather than storing an approximation
+of it: the reason is shown beside the field the user is still typing in, so
+"habit 'water' is already defined" is a useful answer and "invalid" is not.
+The bundled markdown backend refuses an empty name, a name containing `:` or
+`|` (SPEC forbids both), a habit it already has *under any capitalisation*,
+and a goal that is not a positive whole number. Note that the case-folding is
+a rule about **creating** a habit, not about reading one: everything that
+parses the file matches names exactly, because every log line ever written did
+too.
+
+### `<backend> set-goal <name> <goal>` (optional)
+
+Change the daily goal of a habit that exists, and print **the updated habit
+object**:
+
+```json
+{ "name": "water", "goal": 12, "today": 5, "history": { "2026-08-21": 5 } }
+```
+
+`<goal>` arrives as text, unvalidated, exactly like `add --goal`. Two spellings
+mean the same thing and both are yours to honour: **`0` and an empty string
+mean "take the goal away"** — the habit stays, with its history, and goes back
+to being levelled against its own typical day. This is the one place `0` is a
+request rather than a mistake, which is why `add --goal 0` is refused with
+"a goal of 0 is the same as no goal — leave it out" and `set-goal water 0`
+simply does it.
+
+Only offered to backends whose `list` says `"canSetGoal": true`. Refuse a habit
+you do not have, and a goal you cannot store, non-zero and on stderr; the
+reason appears beside the field the user is still typing in.
+
+The bundled markdown backend rewrites **only** the `| goal: N` on the habit's
+definition line, so the name keeps the exact spelling, casing and spacing the
+user gave it, and every log line written against that spelling still matches.
+A habit's position in the list never changes either: retargeting is not
+deleting and re-adding.
+
+### `<backend> remove <name>` (optional)
+
+Undefine a habit that exists, and print the name that is now gone:
+
+```json
+{ "name": "stretch", "removed": true }
+```
+
+Only offered to backends whose `list` says `"canRemove": true`. **What happens
+to the history is yours to decide, and to say in your docs.** The bundled
+markdown backend keeps every logged count and removes only the
+`## Definitions` line, so re-adding the name restores the whole grid — which
+is what makes the panel's one-key delete a small enough decision to take
+without a dialog. A backend that genuinely destroys data should say so loudly
+somewhere the user will read it before pressing `d`.
+
+Refuse a habit you do not have, non-zero and on stderr; the panel shows the
+reason rather than pretending something was deleted.
 
 ### Errors
 
@@ -519,6 +688,7 @@ streak.
 | `BarWidget.qml` | The bar slot: an icon, a tooltip, and the open/close contract the bar routes through. |
 | `Panel.qml` | The panel: chips, header, +1, stats, tooltip, keyboard. |
 | `ContributionGraph.qml` | The graph. Draws a finished model — no dates, no goals, no habit-file knowledge. |
+| `HabitNameField.qml` | The inline chip you type into: a new habit's name — and goal — for `n`, an existing habit's goal for `e`. |
 | `DesignTokens.qml` | Every colour and measurement, themed or fixed, in one place. |
 | `bin/habitgrid` | Front-end: config, backend resolution, streaks and levels. All the QML ever runs. |
 | `bin/setup` | Post-install: a first-run config and the keybinding. What `omarchy plugin add` cannot do for us. |
@@ -528,8 +698,10 @@ streak.
 | `design/DESIGN.md` | The implementation spec this UI is built from. |
 | `demo/Habits-demo.md` | A year of sample history. |
 
-The QML is deliberately thin: it renders JSON and shells out. Every rule worth
-testing lives in Python, where it can be tested without a compositor.
+The QML is deliberately thin: it renders JSON and shells out. Almost every rule
+worth testing lives in Python. The one thing the panel decides for itself — how
+a keypress answers before the file has caught up with it — is tested in QML,
+headlessly, in `tests/qml/`.
 
 ## Tests
 
@@ -541,6 +713,12 @@ testing lives in Python, where it can be tested without a compositor.
 No display, no network, no real habit file: the shell suites run against a
 throwaway `$HOME` under `/tmp`, the GitHub suite parses a fixture, and the QML
 is type-checked against the real shell modules when Qt's `qmllint` is present.
+
+`motion_test.sh` goes further and *runs* the panel: Qt's own test runner drives
+the real `Panel.qml` and `ContributionGraph.qml` offscreen, with Quickshell's
+`Process` replaced by a habitgrid that keeps the file in memory, so the write
+queue, the burst gate and both halves of the change gesture are exercised at
+real animation speeds. It skips itself where Qt 6's `qmltestrunner` is missing.
 
 ## License
 
