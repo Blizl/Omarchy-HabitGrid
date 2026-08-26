@@ -356,13 +356,18 @@ space it has. It is composed, not fixed: every entry is gated on being possible
   (§15.6).
 - `n new` only when a source can take a new definition — the same condition
   that puts the `+` on screen (§6.7).
+- `e edit` only when the selected chip's source can change a goal or a name,
+  and `e goal` rather than `e edit` when the goal is all it can change (§6.9).
 - `d delete` only when the selected chip's source can undefine one (§6.8).
 
-The two states that are waiting for an answer replace the line entirely rather
-than appending to it, because while one is up the only keys that matter are the
-two that answer it: `⏎ create  ·  esc cancel` while a habit is being named, and
+The states that are waiting for an answer replace the line entirely rather than
+appending to it, because while one is up the only keys that matter are the ones
+that answer it: `⏎ create  ·  esc cancel` while a habit is being named,
 `⏎ delete  ·  esc keep` — the whole line in `urgent` — while a delete is
-pending.
+pending, and `⏎ save  ·  esc cancel` while a habit is being edited. That last
+one names what is still reachable from where the keyboard is:
+`·  ↑↓ name` beside the goal field, `·  ↑↓ goal` beside the name field, and
+`·  empty clears` wherever the goal is in hand (§6.9).
 
 Right: the scale legend — `Less`, five 10px swatches (radius 2, `cellStroke`
 inset) at levels 0–4, `More`. 5px gaps. **The legend is not optional**: it is the
@@ -451,11 +456,14 @@ is not needed.
 **Focus contract.** While the field is open it owns every key: the panel's key
 catcher is **blocked**, so `x` is an x rather than the undo, `8` is a digit
 rather than the eighth habit, and Enter is "create" rather than "+1". There are
-exactly three ways out and there must never be a fourth — Enter accepts, Esc
-cancels, and **losing focus is the same as Esc**, so clicking a chip (or
-anything else that takes the keyboard) ends the add rather than leaving a
-live-looking field behind. Closing the field has to hand the keyboard back to
-the key catcher explicitly: a panel left with no focused item stops answering
+exactly three ways out and there must never be a fourth — Enter **accepts**, Esc
+**cancels**, and the field says so when it **loses focus**. What that third one
+*means* belongs to whoever owns the field, not to the field: every owner of a
+single field maps it to cancel, so clicking a chip (or anything else that takes
+the keyboard) ends the add rather than leaving a live-looking field behind, and
+the two-field edit state (§6.9) maps it to "a transfer if the sibling field took
+the keyboard, cancel otherwise". Closing the field has to hand the keyboard back
+to the key catcher explicitly: a panel left with no focused item stops answering
 keys at all. Closing the panel discards a half-typed name — nothing may be
 waiting for an Enter the next time it opens.
 
@@ -543,6 +551,79 @@ there is no minus button (§7, §12): a control that destroys something must not
 sit a pixel away from the one people press all day. `d` is one keystroke away
 from nothing else in the panel, and it still only asks.
 
+### 6.9 Editing a habit — goal and name
+
+`e` edits the two things a habit *is*, each where it is already being read: the
+**name** in the header's heading, and the **goal** in the Today line under it
+(`6 / [8]`). One key, one state, one Enter — not a goal editor and a rename
+beside it. There is nothing to find and nothing to explain, which is the same
+argument §6.7 makes for naming a habit at the end of the chip row.
+
+**The goal takes the keyboard first.** It is the edit people come for; the name
+is the one they arrive at having meant something else. The name field is open
+the whole time regardless — see the indicator below — so getting to it is one
+arrow rather than a second decision.
+
+What `e` offers depends on what the selected habit's source advertises, and it
+is pinned when the key is pressed (a poll landing mid-edit must not take a field
+away from under the caret):
+
+| `canSetGoal` | `canRename` | `e` |
+|---|---|---|
+| yes | yes | both fields, goal focused |
+| yes | no | the goal field alone — the heading stays plain text |
+| no | yes | the name field alone, focused — the count line stays a count |
+| no | no | not offered: the footer hint is hidden and the key is inert |
+
+**Keys.** `↑` `↓` `Tab` `Shift+Tab` all **toggle** to the other field, so no
+press is ever dead — the same wrap rule the chip row's `[` `]` follow. `←` `→`
+never cross; they belong to the caret. `Enter` saves the **edit**, never "this
+field", whichever field it is pressed in. `Esc` discards both. Tab is safe to
+take because the key catcher is blocked while a field is open (§6.7), so it was
+never reaching panel switching from here.
+
+**The unfocused-editable indicator.** Both slots are chips for the whole state:
+the heading *becoming* a bordered, filled chip is the "this can be typed into"
+signal, and the panel's vocabulary for that is borders and fills, with one idiom
+for a small control (§6.2). Which chip holds the keyboard is said the way the
+chip row says "selected":
+
+| | border (1px) | fill | text | caret |
+|---|---|---|---|---|
+| focused | `focusRing` | `surface` | `textPrimary` | yes, selection shown |
+| editable, unfocused | `border` | `surface` | `textPrimary` | none |
+
+On a transfer the ring fades off one chip and onto the other over `quick`
+(120ms). That is the entire motion of this state; the grid cell animates for
+none of it, because the feedback contract reserves the cell for log writes (§7).
+
+**Layout.** The header grows from 36px to 56px for the duration of a two-field
+edit — two 26px chips and the 3px between them do not fit 36 — and shrinks back
+on close. The name field is 170px wide, 48 characters (the name's share of
+§6.7's 64-character line, so a goal never eats into it), placeholder `name`; the
+goal field is unchanged at 62px and 4 characters. A refusal sits **beside the
+field it refuses**, in 10px `urgent`, right of each — two fields need two slots,
+and §6.7's rule is that the reason stands next to the thing it is about.
+
+**Commit order: the name first, then the goal against the new name.** A refused
+rename aborts before anything is written, so failure has one clean shape; and
+writing the goal against the *new* name means exactly one name transition, and
+the second write can never race the old spelling. Nothing is spawned at all when
+neither value changed — `e Enter` is a no-op, deliberately, because an editor
+prefilled with what is already there and submitted unchanged is how people look
+at things.
+
+**Partial failure is a state, not an error.** If the rename lands and the goal
+is refused, the new name is already in the file: the pin follows it, the chip row
+and the name field show the habit as it now is, and only the goal stays open
+beside its reason. `Esc` from there discards the goal change and nothing else,
+which is correct — the rename is real. The other order cannot happen: a refused
+rename never reaches the goal write.
+
+**The edit is pinned to a habit**, like §6.8's question and for the same reason:
+the panel keeps polling, and an Enter meant for `water` must land on `water` or
+on nothing. The pinned habit leaving the file withdraws the edit.
+
 ---
 
 ## 7. Increment
@@ -596,6 +677,7 @@ Focus order: chip row (one stop) → +1 button → grid (one stop).
 | `+` / `=` | +1 today |
 | `-` | −1 today |
 | `n` | Name a new habit — the same control the `+` opens (§6.7) |
+| `e` | Edit the selected habit — goal focused first; `↑`/`↓`/`Tab` switch between goal and name (§6.9) |
 | `d` | Ask to delete the selected habit; `Enter` confirms (§6.8) |
 | `Esc` | Close the panel |
 
@@ -603,14 +685,17 @@ The cell cursor clamps to `[0, TODAY_IDX]` — it never lands on a future slot. 
 cursor always shows the tooltip immediately, which is what keeps every value
 reachable without a mouse. Entering the grid with no prior cursor starts on today.
 
-`n` is live only when a new habit could actually go somewhere, and `d` only when
-the selected chip's source can undefine one — the same conditions that gate the
-`+` (§6.7) and the footer's hint line (§6.5), so the panel never names a key
-that would do nothing. **Two states then change what the keyboard means, in two
-different ways:**
+`n` is live only when a new habit could actually go somewhere, `d` only when the
+selected chip's source can undefine one, and `e` only when that source can
+change a goal or a name — the same conditions that gate the `+` (§6.7) and the
+footer's hint line (§6.5), so the panel never names a key that would do nothing.
+**Two states then change what the keyboard means, in two different ways:**
 
-- **A name field is open** (§6.7): the table above does not apply at all. Every
-  key goes into the field, and only Enter and Esc get back out.
+- **A name field is open** — the add field (§6.7) or either of the edit state's
+  two (§6.9): the table above does not apply at all. Every key goes into the
+  field, and only Enter and Esc get back out. The edit state adds one exception
+  of its own, and only within itself: `↑`/`↓`/`Tab`/`Shift+Tab` move between its
+  two fields rather than being typed into either.
 - **A delete question is pending** (§6.8): the table still applies in one
   respect. `Enter` deletes; every other key in it — `Space` included — cancels
   the question **and does nothing else**, so the first press after `d` never

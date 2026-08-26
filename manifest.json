@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "vliang.habitgrid",
   "name": "HabitGrid",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "Blizl Labs LLC",
   "license": "MIT",
   "description": "Habit tracking from the bar: a GitHub-style contribution graph per habit, one click to log today.",

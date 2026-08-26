@@ -118,7 +118,7 @@ Switch the path back to your own file when you have seen enough.
 | `H` `L` | previous / next **year** |
 | `0` | back to the rolling past year |
 | `n` | **new habit** — type a name, `Enter` creates it, `Esc` backs out |
-| `e` | **edit the goal** of the selected habit — type a number, `Enter` saves, empty or `0` clears it |
+| `e` | **edit** the selected habit — the goal first; `↑` `↓` (or `Tab`) moves between goal and name. `Enter` saves both, `Esc` cancels, empty or `0` clears the goal |
 | `d` | **delete** the selected habit — asks first; `Enter` confirms, `Esc` keeps |
 | `Esc` | close |
 
@@ -156,24 +156,53 @@ particular one was refused appears next to the field like any other.
 The `+` is only there when a source can hold a new habit, so a panel showing
 nothing but a GitHub calendar does not offer it.
 
-### Changing a goal without leaving the panel
+### Editing a habit without leaving the panel
 
-`e` edits the goal where you read it. The header's `6 / 8` becomes `6 / [8]`
-with the number selected: type `12`, press `Enter`, and the line in your file
-becomes `- water | goal: 12`. `Esc` leaves it alone.
+`e` edits both things a habit is, each where you already read it. The header's
+`6 / 8` becomes `6 / [8]` with the number selected, and the habit's name above
+it becomes a field too. Type `12`, press `Enter`, and the line in your file
+becomes `- water | goal: 12`. `Esc` leaves both alone.
 
-**Clear the field — or type `0` — and the goal comes off.** The habit stays
-exactly where it is, with all of its history, and goes back to scaling its
-colours against your own typical day. A habit that never had a goal can be
-given one the same way, without deleting and re-creating it.
+**The goal has the keyboard first**, because it is the edit you usually came
+for. `↑`, `↓`, `Tab` and `Shift+Tab` all move to the other field — any of them,
+either way round, so no arrow is ever dead — and clicking the other field does
+the same thing. Nothing is written by moving between them; what you have typed
+into one stays in it. `Enter` saves the edit, not just the field you pressed it
+in.
 
-Nothing but the goal is rewritten. If your definition line is
-`-   Morning  Café  |  goal:  3`, the name keeps its indentation, its double
-space and its capital M — only the `| goal: N` is HabitGrid's to touch, which
-is also why every `- Morning  Café: 2` in the log still matches afterwards.
+The field that does *not* have the keyboard is still obviously editable: both
+are chips, and the one holding the keyboard wears the accent border the selected
+chip wears. That is the whole difference, and the ring fades across when you
+switch.
 
-`e` is offered only for a habit whose source can change goals, and not while
-you are looking at a past year.
+**Clear the goal field — or type `0` — and the goal comes off.** The habit
+stays exactly where it is, with all of its history, and goes back to scaling its
+colours against your own typical day. A habit that never had a goal can be given
+one the same way, without deleting and re-creating it.
+
+**Renaming takes the history with it.** The `- water` in your `## Definitions`
+becomes `- hydrate`, and so does every `- water: 6` in the log — that is the
+whole point of the operation, and it is why the graph does not go dark when you
+fix a name you regret. Everything else in the file is byte-for-byte as it was:
+if your definition line is `-   Morning  Café  |  goal:  3`, only the name's own
+bytes change, and `-  Morning  Café :  2` in the log keeps its own spacing too.
+The habit also keeps its place in the chip row — renaming is not deleting and
+re-adding.
+
+A name another habit already has is refused, **including one that differs only
+in case**, and the message names the spelling that exists so the fix is obvious.
+Changing only the capitalisation of a habit's *own* name is allowed, though —
+`Water` to `water` is a real rename, and the log follows it like any other.
+
+When you change the name and the goal at once, the name is written first and the
+goal against the new name, so there is only ever one name in flight. If the
+rename is refused nothing at all is written; if the rename lands and the goal is
+turned down, the new name is already real and only the goal is left open beside
+its reason.
+
+`e` is offered for a habit whose source can change a goal or a name — either is
+enough, and the panel opens on whichever it has — and not while you are looking
+at a past year.
 
 ### Deleting a habit without leaving the panel
 
@@ -269,17 +298,18 @@ Edit the `## Definitions` list in Obsidian. Add a line, and the chip appears.
 Delete a line, and the chip goes away — the history stays in the log, so
 putting the habit back brings its graph back with it.
 
-Adding, retargeting and deleting are also keys. The `+` at the end of the
-graph (or `n`) appends a `- <name>` line — `- <name> | goal: N` if you typed a
-goal — at the end of the list, and touches nothing else in the file. `e`
-rewrites the `| goal: N` on one line and leaves the rest of it, including the
-name's own spelling, byte for byte. `d` asks first and then takes that one line
-back out, leaving the log intact. `bin/habitgrid add <name> [--goal N]`,
-`bin/habitgrid goal <name> <N>` and `bin/habitgrid remove <name>` do the same
-from a terminal.
+Adding, editing and deleting are also keys. The `+` at the end of the graph (or
+`n`) appends a `- <name>` line — `- <name> | goal: N` if you typed a goal — at
+the end of the list, and touches nothing else in the file. `e` rewrites the
+`| goal: N` on one line, or the name on that line and on every log line that
+carried it, and leaves every other byte where it was. `d` asks first and then
+takes that one definition line back out, leaving the log intact.
+`bin/habitgrid add <name> [--goal N]`, `bin/habitgrid goal <name> <N>`,
+`bin/habitgrid rename <name> <new-name>` and `bin/habitgrid remove <name>` do
+the same from a terminal.
 
-Renaming stays in Obsidian, where a text editor is better at it than a panel —
-and where you can decide whether the log lines should follow the new name.
+Renaming by hand in Obsidian still works, and it is still two edits: the
+definition line and every log line under it. `e` is the one that does both.
 
 ### 4. Syncing
 
@@ -470,6 +500,7 @@ bin/habitgrid add stretch          # define a new habit, prints its name
 bin/habitgrid add water --goal 8   # ...with a target of 8 times a day
 bin/habitgrid goal water 12        # retarget an existing habit
 bin/habitgrid goal water 0         # ...or take its goal off, keeping the habit
+bin/habitgrid rename water hydrate # rename it, log lines and all
 bin/habitgrid remove stretch       # undefine it again, keeping its history
 bin/habitgrid view --habit water   # the exact JSON the panel renders
 bin/habitgrid config               # the effective configuration
@@ -480,15 +511,15 @@ bin/habitgrid backend              # which executable would run
 config file, and `--source N` picks which source a habit belongs to when two
 of them use the same name. `add` takes `--source N` too, for a config with more
 than one writable source; without it the habit goes to the first source that
-says it can hold one. `remove` and `goal` are the other way round: they go to
-the source that *has* the habit, and say so when no source does.
+says it can hold one. `remove`, `goal` and `rename` are the other way round:
+they go to the source that *has* the habit, and say so when no source does.
 
 ---
 
 ## Writing your own backend
 
 A backend is an executable implementing two verbs — `list` and `increment` —
-plus any of four optional ones it has an answer for. Point `backend` at its
+plus any of five optional ones it has an answer for. Point `backend` at its
 absolute path and it is in charge of everything the panel shows.
 
 ### `<backend> list`
@@ -501,6 +532,7 @@ Print one JSON object on stdout and exit 0:
   "canAdd": true,
   "canRemove": true,
   "canSetGoal": true,
+  "canRename": true,
   "years": [2026, 2025, 2024],
   "habits": [
     {
@@ -524,7 +556,8 @@ Print one JSON object on stdout and exit 0:
 | `canIncrement` | boolean | no | `false` hides the `+1` button and makes the increment keys inert for this source's chips. Anything else, including absent, means writes are accepted. |
 | `canAdd` | boolean | no | `true` — and only a literal `true` — puts the panel's `+` on screen and lets `habitgrid add` route new habits here. The opposite default to `canIncrement`: `increment` has always been part of the contract, `add` has not, so silence means "does not implement it". |
 | `canRemove` | boolean | no | `true` — and only a literal `true` — offers the panel's `d` for this source's chips. Its own flag rather than a second reading of `canAdd`, because they are two optional verbs: a backend that implements `add` and not `remove` says `canAdd: true` truthfully, and must not be asked to delete. |
-| `canSetGoal` | boolean | no | `true` — and only a literal `true` — offers the panel's `e` for this source's chips. One flag per optional verb, for the same reason: implementing `add` and `remove` says nothing whatever about `set-goal`. |
+| `canSetGoal` | boolean | no | `true` — and only a literal `true` — offers the goal field of the panel's `e` for this source's chips. One flag per optional verb, for the same reason: implementing `add` and `remove` says nothing whatever about `set-goal`. |
+| `canRename` | boolean | no | `true` — and only a literal `true` — offers the name field of the panel's `e`. Its own flag again, and this one asks for more than the others: the habit's whole history has to follow the name, so a backend that can only rewrite a definition must leave it out. |
 | `years` | array of integers | no | Years you hold data for beyond the window you just sent, for the year stepper. Without it the stepper only offers years the visible history happens to touch. |
 
 ### `<backend> list --year YYYY`
@@ -604,6 +637,38 @@ definition line, so the name keeps the exact spelling, casing and spacing the
 user gave it, and every log line written against that spelling still matches.
 A habit's position in the list never changes either: retargeting is not
 deleting and re-adding.
+
+### `<backend> rename <name> <new-name>` (optional)
+
+Give a habit that exists another name, and print **the updated habit object**,
+under the name it now has:
+
+```json
+{ "name": "hydrate", "goal": 8, "today": 5, "history": { "2026-08-21": 5 } }
+```
+
+**The history must follow the name.** That is the whole operation, and it is
+what tells it apart from remove-and-recreate, which deliberately leaves the old
+counts where they are. A backend that can rewrite a habit's name but cannot
+carry its past along **must not advertise `canRename`**: half a rename splits
+one habit into two that no client can rejoin, and the panel would have no way
+to know it had happened.
+
+Only offered to backends whose `list` says `"canRename": true`. Refuse a habit
+you do not have, a name you cannot store, and a name another habit already owns
+— naming the spelling that exists, as `add` does — non-zero and on stderr; the
+reason appears beside the field the user is still typing in. A rename to the
+name the habit already has is a no-op rather than an error: an editor prefilled
+with the current name and submitted unchanged is how people look at things.
+
+The bundled markdown backend rewrites the name's bytes on the definition line
+and on every log line that carried it, in every date section, later duplicates
+included — and nothing else, so the goal's own spacing, the counts and the
+bullets all survive. It refuses a rename when the habit is defined twice over
+(a sync conflict): renaming around the duplicate would leave one copy holding
+the entire history and promote the other to a habit with none. A rename that
+only changes capitalisation is allowed, since a habit cannot collide with
+itself.
 
 ### `<backend> remove <name>` (optional)
 
