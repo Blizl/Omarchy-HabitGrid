@@ -3,11 +3,11 @@ import QtQuick
 
 // `bin/habitgrid`, in QML, with the file in memory.
 //
-// It answers the four commands the panel runs during a change -- view,
-// increment, decrement, goal -- with the same contract the real CLI has:
-// `view` prints the whole JSON document, `increment` and `decrement` print the
-// count they just wrote (bin/habitgrid `run_change`), and a refusal exits
-// non-zero with a reason on stderr.
+// It answers the commands the panel runs -- view, increment, decrement, add,
+// remove, goal, rename -- with the same contract the real CLI has: `view`
+// prints the whole JSON document, `increment` and `decrement` print the count
+// they just wrote (bin/habitgrid `run_change`), `add` and `rename` print the
+// name that was stored, and a refusal exits non-zero with a reason on stderr.
 //
 // Every command is recorded, so a test can assert what reached the file as
 // well as what the panel drew: "five presses, five writes, none dropped" is
@@ -20,11 +20,19 @@ QtObject {
   property int latency: 20
 
   property string today: "2026-08-24"
+  // The chip row, in order. A rename moves a name here rather than adding
+  // one, which is what makes "the habit kept its place" observable.
+  property var names: ["water", "read"]
   // name -> today's count. Two habits, so a burst can be caught landing on
   // the habit it was typed at rather than the one now on screen.
   property var counts: ({ "water": 0, "read": 0 })
   property var goals: ({ "water": 8, "read": 0 })
   property bool readOnly: false
+  // The two optional verbs behind `e`, separately switchable: a backend may
+  // implement either, both, or neither, and the panel has to open on whatever
+  // it is given.
+  property bool canSetGoal: true
+  property bool canRename: true
   // Finished years, for the past-year view. Empty by default: most tests are
   // about today, and the stepper is not drawn without them.
   property var years: []
@@ -35,16 +43,25 @@ QtObject {
   property var writes: []
   // Make the next N writes fail, the way a backend refusing one does.
   property int failWrites: 0
+  // The same, for the two verbs an edit runs: a refusal is half of what the
+  // edit state is for, and the two halves fail independently.
+  property int failGoals: 0
+  property int failRenames: 0
 
   function reset() {
     cli.latency = 20
+    cli.names = ["water", "read"]
     cli.counts = ({ "water": 0, "read": 0 })
     cli.goals = ({ "water": 8, "read": 0 })
     cli.readOnly = false
+    cli.canSetGoal = true
+    cli.canRename = true
     cli.years = []
     cli.calls = []
     cli.writes = []
     cli.failWrites = 0
+    cli.failGoals = 0
+    cli.failRenames = 0
   }
 
   function countOf(name) {
@@ -93,6 +110,11 @@ QtObject {
       return { "code": 0, "out": name + "\n", "err": "" }
     }
     if (verb === "goal") {
+      if (cli.failGoals > 0) {
+        cli.failGoals--
+        return { "code": 1, "out": "",
+                 "err": "habitgrid: goal must be a positive whole number, like 8" }
+      }
       var wanted = argv.length > 3 ? parseInt(argv[3], 10) : 0
       var next = {}
       for (var key in cli.goals) next[key] = cli.goals[key]
@@ -100,7 +122,35 @@ QtObject {
       cli.goals = next
       return { "code": 0, "out": String(next[name]) + "\n", "err": "" }
     }
+    if (verb === "rename") return cli.renameAnswer(argv, name)
     return { "code": 1, "out": "", "err": "habitgrid: unknown verb " + verb }
+  }
+
+  // The habit keeps its count, its goal and its place in the row: only the
+  // name moves, which is the whole promise of the verb.
+  function renameAnswer(argv, name) {
+    if (cli.failRenames > 0) {
+      cli.failRenames--
+      return { "code": 1, "out": "", "err": "habitgrid: habit 'read' is already defined" }
+    }
+    var wanted = argv.length > 3 ? argv[3] : ""
+    if (cli.names.indexOf(name) < 0) {
+      return { "code": 1, "out": "", "err": "habitgrid: no source has a habit called " + name }
+    }
+    var renamed = []
+    for (var i = 0; i < cli.names.length; i++) {
+      renamed.push(cli.names[i] === name ? wanted : cli.names[i])
+    }
+    cli.names = renamed
+    cli.counts = cli.movedKey(cli.counts, name, wanted)
+    cli.goals = cli.movedKey(cli.goals, name, wanted)
+    return { "code": 0, "out": wanted + "\n", "err": "" }
+  }
+
+  function movedKey(table, from, to) {
+    var next = {}
+    for (var key in table) next[key === from ? to : key] = table[key]
+    return next
   }
 
   function changeAnswer(argv, verb) {
@@ -127,7 +177,7 @@ QtObject {
     for (var i = 0; i < argv.length - 1; i++) {
       if (argv[i] === "--habit") wanted = argv[i + 1]
     }
-    var names = ["water", "read"]
+    var names = cli.names
     if (names.indexOf(wanted) < 0) wanted = names[0]
 
     var habits = []
@@ -143,8 +193,11 @@ QtObject {
       "canIncrement": !cli.readOnly,
       "error": null,
       "years": cli.years,
+      "canSetGoal": cli.canSetGoal,
+      "canRename": cli.canRename,
       "sources": [{ "index": 0, "backend": "fake", "canAdd": true,
-                    "canRemove": true, "canSetGoal": true,
+                    "canRemove": true, "canSetGoal": cli.canSetGoal,
+                    "canRename": cli.canRename,
                     "canIncrement": !cli.readOnly }],
       "sync": { "pullIntervalSeconds": 30 },
       "habits": habits,
@@ -169,7 +222,8 @@ QtObject {
       "activeDays": 6,
       "canIncrement": !cli.readOnly,
       "canRemove": true,
-      "canSetGoal": true
+      "canSetGoal": cli.canSetGoal,
+      "canRename": cli.canRename
     }
   }
 

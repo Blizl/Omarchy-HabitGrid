@@ -32,9 +32,11 @@ Panel {
   property string selectedHabit: ""
   property int selectedSource: 0
   property string errorText: ""
-  // A modal operation is in flight: `add`, `remove` or `goal`. Logging is
-  // deliberately NOT one of them -- presses stay accepted while a write runs
-  // (the write queue below), so nothing about a burst dims the +1 button.
+  // A modal operation is in flight: `add`, `remove`, `rename` or `goal` -- and
+  // an edit that changes both halves holds it across the pair, because it is
+  // one operation. Logging is deliberately NOT one of them: presses stay
+  // accepted while a write runs (the write queue below), so nothing about a
+  // burst dims the +1 button.
   property bool busy: false
 
   // 120ms flash of the Today button: the only answer a past-year view gives
@@ -142,33 +144,46 @@ Panel {
   // habit could go: it needs a source that takes new definitions (`canAdd`),
   // and a past year is not somewhere you add anything.
   readonly property bool canAdd: !!view && view.canAdd === true && canLogToday
-    && !editingGoal
+    && !editing
   // True while the inline name field is open; it owns the keyboard until then.
   property bool adding: false
   property string addErrorText: ""
 
-  // ---- Editing a goal ----------------------------------------------------
-  // `e` edits the goal of the habit on screen, so like deleting -- and unlike
-  // the + -- it asks the *selected* chip's source. A past year is not
-  // somewhere you retarget anything, and either inline field already holding
-  // the keyboard rules out the other.
-  readonly property bool canSetGoal: canLogToday && !adding && !!selected
-    && selected.canSetGoal === true
-  // True while the inline goal field is open; it owns the keyboard until then.
-  property bool editingGoal: false
-  property string goalErrorText: ""
-  // The habit being retargeted, pinned when `e` was pressed -- the panel keeps
-  // polling the file while the field is open, and an Enter meant for `water`
+  // ---- Editing a habit (goal and name) -----------------------------------
+  // `e` edits the habit on screen, so like deleting -- and unlike the + -- it
+  // asks the *selected* chip's source. A past year is not somewhere you edit
+  // anything, and the add field already holding the keyboard rules this out.
+  // Either half is enough to have something to edit: a backend that can
+  // retarget but not rename opens on the goal alone, and vice versa.
+  readonly property bool canEdit: canLogToday && !adding && !!selected
+    && (selected.canSetGoal === true || selected.canRename === true)
+  // True while the inline fields are open; they own the keyboard until then.
+  property bool editing: false
+  // Which field holds the keyboard: "goal" or "title".
+  property string editFocus: "goal"
+  // Pinned at `e` rather than read live, like the habit below: a poll landing
+  // mid-edit must not take a field away from under the caret.
+  property bool editGoalEnabled: false
+  property bool editTitleEnabled: false
+  // The habit being edited, pinned when `e` was pressed -- the panel keeps
+  // polling the file while the fields are open, and an Enter meant for `water`
   // must not land on whatever the selection drifted to.
-  property string goalTargetHabit: ""
-  property int goalTargetSource: 0
+  property string editTargetHabit: ""
+  property int editTargetSource: 0
+  // A refusal sits beside the field it refuses (DESIGN §6.7), and there are
+  // two fields here, so there are two slots.
+  property string editGoalError: ""
+  property string editTitleError: ""
+  // The goal queued behind a rename, or null. A two-part edit writes the name
+  // first and then sets the goal against the name it now has.
+  property var editGoalPending: null
 
   // ---- Deleting a habit --------------------------------------------------
   // The opposite of the +: deleting is always about one habit in particular,
   // so it asks the *selected* chip's source, not the panel. A past year is not
   // somewhere you rearrange the habit list, and a half-typed new habit is
   // already holding the keyboard.
-  readonly property bool canDelete: canLogToday && !adding && !editingGoal
+  readonly property bool canDelete: canLogToday && !adding && !editing
     && !!selected && selected.canRemove === true
   // True only between `d` and the answer to it. Nothing is written until Enter.
   property bool confirmingDelete: false
@@ -323,10 +338,10 @@ Panel {
     // Whatever the pending question was about, it was not this -- and the
     // count the roll is about to move is hidden underneath it.
     root.cancelDelete()
-    // The goal editor has taken the very line the roll speaks in. Acting
+    // The edit fields have taken the very line the roll speaks in. Acting
     // somewhere else abandons an open field everywhere in this panel already
     // (selectHabit, stepYear); this is the same rule, not a new one.
-    root.cancelGoalEdit()
+    root.cancelEdit()
     // A past year flashes the way out; a read-only source says nothing,
     // because there is no other action to point at (DESIGN §15.4, §15.6).
     if (root.viewingPast) {
@@ -694,11 +709,11 @@ Panel {
 
   function selectHabit(habit) {
     if (!habit) return
-    // Whatever the confirmation or the open goal field was about, it was not
+    // Whatever the confirmation or the open edit fields were about, it was not
     // this chip -- and both are pinned to a habit that is about to stop being
     // the one on screen.
     root.cancelDelete()
-    root.cancelGoalEdit()
+    root.cancelEdit()
     if (habit.name === root.selectedHabit && habit.source === root.selectedSource) return
     root.selectedHabit = habit.name
     root.selectedSource = habit.source
@@ -720,6 +735,7 @@ Panel {
   // Enter, and `habitgrid add` is the only judge of what a valid name is.
   function beginAdd() {
     root.cancelDelete()
+    root.cancelEdit()
     if (!root.canAdd || root.adding) return
     root.addErrorText = ""
     root.adding = true
@@ -780,85 +796,157 @@ Panel {
     addProcess.running = true
   }
 
-  // ---- Editing a goal ----------------------------------------------------
-  // `e` turns the goal half of the Today line into a field: `6 / [8]`. The
-  // edit happens in the one place the goal is already being read, so there is
-  // nothing to find and nothing to explain. Enter saves, Escape backs out, an
-  // empty field (or a 0) takes the goal off, and nothing is written until
-  // Enter -- `habitgrid goal` is the only judge of what a goal may be.
-  function beginEditGoal() {
+  // ---- Editing a habit ---------------------------------------------------
+  // `e` turns the two things a habit *is* into fields, each where it is
+  // already being read: the name in the header's heading, and the goal half of
+  // the Today line below it (`6 / [8]`). There is nothing to find and nothing
+  // to explain. The goal takes the keyboard first, because it is the edit
+  // people come for; the arrows and Tab move between the two, Enter saves both
+  // at once, Escape backs out of both, an empty goal takes the goal off, and
+  // nothing is written until Enter -- `habitgrid` is the only judge of what a
+  // name or a goal may be.
+  function beginEdit() {
     root.cancelDelete()
-    if (!root.canSetGoal || root.editingGoal) return
-    root.goalErrorText = ""
-    root.goalTargetHabit = root.selected.name
-    root.goalTargetSource = root.selected.source
-    // The field is about to stand where the roll's digits are. Put any gesture
-    // to bed first, so the editor gets a still line rather than one caught
-    // mid-arc -- but keep the value it was showing: a write in flight is still
-    // in flight (docs/design/desktop-feedback-spec.md §5.3).
+    if (!root.canEdit || root.editing) return
+    root.editGoalError = ""
+    root.editTitleError = ""
+    root.editGoalPending = null
+    root.editTargetHabit = root.selected.name
+    root.editTargetSource = root.selected.source
+    root.editGoalEnabled = root.selected.canSetGoal === true
+    root.editTitleEnabled = root.selected.canRename === true
+    // The goal field is about to stand where the roll's digits are. Put any
+    // gesture to bed first, so the editor gets a still line rather than one
+    // caught mid-arc -- but keep the value it was showing: a write in flight is
+    // still in flight (docs/design/desktop-feedback-spec.md §5.3).
     root.settleCount()
-    // Prefilled with the digits already in the file, so `e Enter` is a no-op
-    // and changing 8 to 10 is two keystrokes rather than a retype.
-    var current = root.selected.goal > 0 ? String(root.selected.goal) : ""
-    root.editingGoal = true
-    // The field has to exist before it can be given the keyboard.
+    // Prefilled with what is already in the file, so `e Enter` is a no-op and
+    // changing 8 to 10 is two keystrokes rather than a retype.
+    var currentGoal = root.selected.goal > 0 ? String(root.selected.goal) : ""
+    var currentName = root.selected.name
+    root.editFocus = root.editGoalEnabled ? "goal" : "title"
+    root.editing = true
+    // The fields have to exist before they can be given the keyboard. Both are
+    // seeded; the transfer at the end decides which one holds it.
     Qt.callLater(function () {
-      if (root.editingGoal) goalField.begin(current)
+      if (!root.editing) return
+      if (root.editGoalEnabled) goalField.begin(currentGoal)
+      if (root.editTitleEnabled) titleField.begin(currentName)
+      root.transferEditFocus(root.editFocus)
     })
   }
 
-  // Close the field and hand the keyboard back -- without this the panel is
+  // Close the fields and hand the keyboard back -- without this the panel is
   // left with no focused item and stops answering keys at all.
-  function closeGoalEdit() {
-    root.editingGoal = false
-    root.goalErrorText = ""
+  function closeEdit() {
+    root.editing = false
+    root.editGoalError = ""
+    root.editTitleError = ""
+    root.editGoalPending = null
     Qt.callLater(function () {
-      if (root.opened && !root.editingGoal && !root.adding) keyCatcher.forceActiveFocus()
+      if (root.opened && !root.editing && !root.adding) keyCatcher.forceActiveFocus()
     })
   }
 
-  function cancelGoalEdit() {
-    if (root.editingGoal) root.closeGoalEdit()
+  function cancelEdit() {
+    if (root.editing) root.closeEdit()
   }
 
-  // The habit the open field is about, or null once it is no longer there.
-  function goalTarget() {
-    if (!root.editingGoal) return null
-    var habit = root.habitNamed(root.goalTargetHabit, root.goalTargetSource)
+  // The habit the open fields are about, or null once it is no longer there.
+  function editTarget() {
+    if (!root.editing) return null
+    var habit = root.habitNamed(root.editTargetHabit, root.editTargetSource)
     // habitNamed falls back to the first chip; that is the wrong answer here.
-    return habit && habit.name === root.goalTargetHabit ? habit : null
+    return habit && habit.name === root.editTargetHabit ? habit : null
   }
 
-  // "6 /", the part of the count label the field is not standing in for. It
-  // reads the optimistic count for the habit on screen, so a goal opened
+  // Hand the keyboard to one of the two fields. Neither closes on the way, so
+  // whatever was typed into the one being left is still in it when it comes
+  // back, and nothing is written by moving between them.
+  function transferEditFocus(which) {
+    root.editFocus = which
+    if (which === "title") titleField.takeFocus()
+    else goalField.takeFocus()
+  }
+
+  // Focus left one of the fields. Whether that was a transfer or an exit is
+  // decided a beat later, once whatever took the keyboard has it: a click into
+  // the sibling field is a transfer, exactly like an arrow, and anything else
+  // is the same as Escape -- which is what every single-field editor in this
+  // panel does with a lost focus, unchanged.
+  function settleEditFocus() {
+    Qt.callLater(function () {
+      if (!root.editing) return // Escape, or a commit, already closed it
+      if (titleField.editing) {
+        root.editFocus = "title"
+        return
+      }
+      if (goalField.editing) {
+        root.editFocus = "goal"
+        return
+      }
+      root.cancelEdit()
+    })
+  }
+
+  // "6 /", the part of the count label the goal field is not standing in for.
+  // It reads the optimistic count for the habit on screen, so an edit opened
   // seconds after a +1 does not show the number the file has not caught up to.
   function goalCountPrefix() {
-    var habit = root.goalTarget()
+    var habit = root.editTarget()
     if (!habit) return "0 /"
     var onScreen = root.selected && habit.name === root.selected.name
       && habit.source === root.selected.source
     return String(onScreen ? root.displayCount : habit.count) + " /"
   }
 
-  function commitGoal(input) {
-    var habit = root.goalTarget()
+  // Enter is "save the edit", never "save this field": both fields are read
+  // here, whichever one it was pressed in.
+  function commitEdit() {
+    var habit = root.editTarget()
     if (!habit) {
-      root.cancelGoalEdit() // the habit left the file while we were typing
+      root.cancelEdit() // the habit left the file while we were typing
       return
     }
-    var wanted = String(input).trim()
-    // Enter on an empty field for a habit that never had a goal is the same as
-    // backing out: it asks for the state the habit is already in.
-    if (wanted === "" && !(habit.goal > 0)) {
-      root.cancelGoalEdit()
+    var newName = root.editTitleEnabled ? String(titleField.name).trim() : ""
+    // Exact, not folded: `Water` and `water` are two names to the file and to
+    // every log line in it, so repairing a capitalisation IS a change.
+    var titleChanged = root.editTitleEnabled && newName !== habit.name
+
+    var wantedGoal = root.editGoalEnabled ? String(goalField.name).trim() : ""
+    // "0" and an empty field are one request -- take the goal away -- so one
+    // has to read as the other, or clearing an already goal-less habit would
+    // spend a write saying nothing.
+    if (wantedGoal === "0") wantedGoal = ""
+    var currentGoal = habit.goal > 0 ? String(habit.goal) : ""
+    var goalChanged = root.editGoalEnabled && wantedGoal !== currentGoal
+
+    // `e Enter` on an untouched pair asks for the state the habit is already
+    // in: back out rather than spend a write on it.
+    if (!titleChanged && !goalChanged) {
+      root.cancelEdit()
       return
     }
-    if (root.busy || goalProcess.running) return
+    if (root.busy || renameProcess.running || goalProcess.running) return
     root.busy = true
-    root.goalErrorText = ""
+    root.editGoalError = ""
+    root.editTitleError = ""
+
+    // The name first, then the goal against the name it now has. A refused
+    // rename aborts before anything at all is written, so a failure has one
+    // clean shape; and writing the goal against the NEW name means there is
+    // exactly one name transition and the second write can never race the old
+    // spelling.
+    if (titleChanged) {
+      root.editGoalPending = goalChanged ? wantedGoal : null
+      renameProcess.command = [root.cliPath, "rename", habit.name, newName,
+                               "--source", String(habit.source)]
+      renameProcess.running = true
+      return
+    }
     // The empty field is passed on as it was typed; the CLI reads it, like a
     // 0, as "take the goal away".
-    goalProcess.command = [root.cliPath, "goal", habit.name, wanted,
+    goalProcess.command = [root.cliPath, "goal", habit.name, wantedGoal,
                            "--source", String(habit.source)]
     goalProcess.running = true
   }
@@ -935,7 +1023,7 @@ Panel {
     root.cancelDelete()
     // A past year is not somewhere either of them belongs, and the stepper is
     // still clickable while a field is open.
-    root.cancelGoalEdit()
+    root.cancelEdit()
     if (yearOptions.length <= 1) return
     var next = yearIndex + delta
     if (next < 0 || next >= yearOptions.length) return // inert at the ends
@@ -946,7 +1034,7 @@ Panel {
 
   function showPastYear() {
     root.cancelDelete()
-    root.cancelGoalEdit()
+    root.cancelEdit()
     if (!root.viewingPast) return
     root.selectedYear = 0
     graph.clearCursor()
@@ -974,10 +1062,10 @@ Panel {
     }
     // A pull can arrive while the panel is waiting for an answer. If the habit
     // it asked about has left the file in the meantime -- deleted in Obsidian,
-    // synced away from the phone -- neither the question nor the goal field
-    // has a subject any more.
+    // synced away from the phone -- neither the question nor the edit fields
+    // have a subject any more.
     if (root.confirmingDelete && root.deleteTarget() === null) root.cancelDelete()
-    if (root.editingGoal && root.goalTarget() === null) root.cancelGoalEdit()
+    if (root.editing && root.editTarget() === null) root.cancelEdit()
 
     // `pendingDelta` is an offset against selected.count, so only a view that
     // already contains the writes it stands for may spend it
@@ -1002,12 +1090,14 @@ Panel {
     if (!opened) {
       graph.clearCursor()
       // A half-typed habit does not survive the panel closing, and neither
-      // does a half-typed goal or an unanswered "delete this?" -- none of them
-      // must be waiting for an Enter the next time the panel opens.
+      // does a half-typed name or goal, or an unanswered "delete this?" --
+      // none of them must be waiting for an Enter the next time it opens.
       root.adding = false
       root.addErrorText = ""
-      root.editingGoal = false
-      root.goalErrorText = ""
+      root.editing = false
+      root.editGoalError = ""
+      root.editTitleError = ""
+      root.editGoalPending = null
       root.cancelDelete()
       // A gesture must not still be half-finished the next time the panel
       // opens. The writes it stands for keep draining either way.
@@ -1104,6 +1194,46 @@ Panel {
   }
 
   Process {
+    id: renameProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: renameOut; waitForEnd: true }
+    stderr: StdioCollector { id: renameErr; waitForEnd: true }
+    onExited: function (exitCode) {
+      if (exitCode !== 0) {
+        // A refused rename never reaches the file, so both halves of the edit
+        // are still pending and the goal write is not attempted at all. Stay
+        // open with what was typed, beside the field that was turned down.
+        root.busy = false
+        root.editGoalPending = null
+        root.editTitleError = root.errorReason(renameErr.text) || "could not rename that habit"
+        root.transferEditFocus("title")
+        return
+      }
+      // `habitgrid rename` prints the name it stored, which is the one every
+      // pin -- and the goal write behind this one -- has to use from here on.
+      var stored = String(renameOut.text || "").split("\n")[0].trim()
+      if (root.selectedHabit === root.editTargetHabit
+          && root.selectedSource === root.editTargetSource) {
+        root.selectedHabit = stored // the source did not move, only the name
+      }
+      root.editTargetHabit = stored
+      var pending = root.editGoalPending
+      root.editGoalPending = null
+      if (pending !== null) {
+        // `busy` stays true: the edit is one operation, and it is not over.
+        goalProcess.command = [root.cliPath, "goal", stored, String(pending),
+                               "--source", String(root.editTargetSource)]
+        goalProcess.running = true
+        return
+      }
+      root.busy = false
+      root.closeEdit()
+      root.refresh()
+    }
+  }
+
+  Process {
     id: goalProcess
     running: false
     command: []
@@ -1113,12 +1243,21 @@ Panel {
       if (exitCode !== 0) {
         // Stay open with what was typed, beside the field: like a refused
         // name, the fix for a refused goal is usually one character.
-        root.goalErrorText = root.errorReason(goalErr.text) || "could not change that goal"
+        //
+        // Behind a rename this is the partial-success state, and the refresh
+        // is what makes it an honest one: the new name is already in the file,
+        // the pin already follows it, so the chip row and the title field show
+        // the habit as it now is and only the goal is still open beside its
+        // reason. Escape from here discards the goal change and nothing else,
+        // which is correct -- the rename is already real.
+        root.editGoalError = root.errorReason(goalErr.text) || "could not change that goal"
+        root.transferEditFocus("goal")
+        root.refresh()
         return
       }
       // The count label and the meter are drawn from the view, so the new goal
       // arrives the same way every other number in the panel does.
-      root.closeGoalEdit()
+      root.closeEdit()
       root.refresh()
     }
   }
@@ -1200,7 +1339,7 @@ Panel {
       // to hand the keyboard to, and blocking would send Enter and Escape --
       // the only two keys it is waiting for -- to nothing at all. It guards
       // each action instead, below.
-      blocked: root.adding || root.editingGoal
+      blocked: root.adding || root.editing
 
       // PanelKeyCatcher already folds hjkl into its arrow signals, so h/l and
       // the left/right arrows are the same gesture: switch habit. j/k and the
@@ -1259,7 +1398,7 @@ Panel {
         else if (text === "w") graph.moveCursor(7)
         else if (text === "b") graph.moveCursor(-7)
         else if (text === "n") root.beginAdd() // same as clicking the +
-        else if (text === "e") root.beginEditGoal() // edit the goal in place
+        else if (text === "e") root.beginEdit() // edit the habit in place
         else if (text === "d") root.beginDelete() // asks; Enter answers
         else if (text >= "1" && text <= "9") {
           var index = parseInt(text, 10) - 1
@@ -1290,7 +1429,11 @@ Panel {
         // ---- Header (DESIGN §6.1) --------------------------------------
         Item {
           width: parent.width
-          height: Style.space(36)
+          // Two stacked 26px chips and the 3px between them do not fit 36px,
+          // so the card grows 20px for the duration of a rename and shrinks
+          // back after (KeyboardPanel recomputes its height on its own).
+          height: root.editing && root.editTitleEnabled
+            ? Style.space(56) : Style.space(36)
 
           Column {
             anchors.left: parent.left
@@ -1298,11 +1441,53 @@ Panel {
             spacing: Style.space(3)
 
             Text {
+              visible: !(root.editing && root.editTitleEnabled)
               text: root.selected ? root.selected.name : ""
               color: tokens.textPrimary
               font.family: tokens.fontFamily
               font.pixelSize: tokens.fontHeading
               font.bold: true
+            }
+
+            // The name, editable. The heading becoming a bordered, filled chip
+            // IS the "this can be typed into" signal -- the panel's vocabulary
+            // for that is borders and fills, and it has exactly one idiom for a
+            // small control (DESIGN §6.2). Which of the two chips holds the
+            // keyboard is said the same way the chip row says "selected".
+            Row {
+              visible: root.editing && root.editTitleEnabled
+              height: tokens.chipHeight
+              spacing: Style.space(8)
+
+              HabitNameField {
+                id: titleField
+                anchors.verticalCenter: parent.verticalCenter
+                paletteName: root.paletteName
+                // Only with a goal field beside it is there anywhere to go.
+                navigable: root.editGoalEnabled
+                placeholder: "name"
+                // The name budget from a 64-character line, less the 16 a goal
+                // may also be carrying, so one never eats into the other.
+                maximumLength: 48
+                width: Style.space(170)
+
+                onAccepted: root.commitEdit()
+                onCancelled: root.cancelEdit()
+                onNavigateRequested: root.transferEditFocus("goal")
+                onFocusLost: root.settleEditFocus()
+              }
+
+              // Why the reason for a refused name sits here and not in the
+              // panel's error state: that state replaces the whole panel, and
+              // the fix is one character away in the field beside it.
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: root.editTitleError !== ""
+                text: root.editTitleError
+                color: Color.urgent
+                font.family: tokens.fontFamily
+                font.pixelSize: tokens.fontStats
+              }
             }
 
             Row {
@@ -1377,7 +1562,8 @@ Panel {
                 // digits, and swaps them at the top of its own arc (§5.3).
                 // While the goal is being retyped the line is not a count at
                 // all, so the roll steps aside for the field.
-                text: root.editingGoal ? root.goalCountPrefix() : root.shownLabel
+                text: root.editing && root.editGoalEnabled
+                  ? root.goalCountPrefix() : root.shownLabel
                 color: tokens.textPrimary
                 font.family: tokens.fontFamily
                 font.pixelSize: tokens.fontBody
@@ -1393,14 +1579,18 @@ Panel {
               HabitNameField {
                 id: goalField
                 anchors.verticalCenter: parent.verticalCenter
-                visible: root.editingGoal
+                visible: root.editing && root.editGoalEnabled
                 paletteName: root.paletteName
+                // Only with a name field above it is there anywhere to go.
+                navigable: root.editTitleEnabled
                 placeholder: "goal"
                 maximumLength: 4
                 width: Style.space(62)
 
-                onAccepted: function (value) { root.commitGoal(value) }
-                onCancelled: root.cancelGoalEdit()
+                onAccepted: root.commitEdit()
+                onCancelled: root.cancelEdit()
+                onNavigateRequested: root.transferEditFocus("title")
+                onFocusLost: root.settleEditFocus()
               }
 
               // Why the reason for a refused goal sits here and not in the
@@ -1408,8 +1598,8 @@ Panel {
               // the fix is one character away in the field beside it.
               Text {
                 anchors.verticalCenter: parent.verticalCenter
-                visible: root.editingGoal && root.goalErrorText !== ""
-                text: root.goalErrorText
+                visible: root.editing && root.editGoalError !== ""
+                text: root.editGoalError
                 color: Color.urgent
                 font.family: tokens.fontFamily
                 font.pixelSize: tokens.fontStats
@@ -1421,7 +1611,7 @@ Panel {
               Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: !root.viewingPast && !root.confirmingDelete
-                  && !root.editingGoal
+                  && !root.editing
                   && root.selected && root.selected.goal > 0
                 width: Style.space(96)
                 height: Style.space(3)
@@ -1723,6 +1913,10 @@ Panel {
 
             onAccepted: function (name) { root.commitAdd(name) }
             onCancelled: root.cancelAdd()
+            // A single field has nowhere to hand the keyboard on to, so
+            // losing it is the same as Escape -- clicking a chip ends the add
+            // rather than leaving a live-looking field behind.
+            onFocusLost: root.cancelAdd()
           }
         }
 
@@ -1820,14 +2014,29 @@ Panel {
               // that matter are the two that answer them.
               if (root.confirmingDelete) return "⏎ delete  ·  esc keep"
               if (root.adding) return "⏎ create  ·  esc cancel"
-              if (root.editingGoal) return "⏎ save  ·  esc cancel  ·  empty clears"
+              if (root.editing) {
+                // With both fields open the line also names the one the
+                // arrows would reach, which is the half not in hand.
+                if (root.editTitleEnabled && root.editGoalEnabled) {
+                  return root.editFocus === "goal"
+                    ? "⏎ save  ·  esc cancel  ·  ↑↓ name  ·  empty clears"
+                    : "⏎ save  ·  esc cancel  ·  ↑↓ goal"
+                }
+                return root.editTitleEnabled
+                  ? "⏎ save  ·  esc cancel"
+                  : "⏎ save  ·  esc cancel  ·  empty clears"
+              }
               var keys = "h l habit  ·  j k day"
               if (root.years.length > 0) keys += "  ·  H L year"
               if (root.viewingPast) return keys + "  ·  0 today"
               if (!root.canIncrement) keys += "  ·  read-only"
               else keys += "  ·  ⏎ +1  ·  x −1"
               if (root.canAdd) keys += "  ·  n new"
-              if (root.canSetGoal) keys += "  ·  e goal"
+              // "goal" when the goal is all `e` can reach; a backend that can
+              // only rename still reads "edit", since a name is not a goal.
+              if (root.canEdit) {
+                keys += root.selected.canRename === true ? "  ·  e edit" : "  ·  e goal"
+              }
               return root.canDelete ? keys + "  ·  d delete" : keys
             }
             color: root.confirmingDelete ? Color.urgent : tokens.textMuted
@@ -1989,6 +2198,10 @@ Panel {
 
             onAccepted: function (name) { root.commitAdd(name) }
             onCancelled: root.cancelAdd()
+            // A single field has nowhere to hand the keyboard on to, so
+            // losing it is the same as Escape -- clicking a chip ends the add
+            // rather than leaving a live-looking field behind.
+            onFocusLost: root.cancelAdd()
           }
 
           Text {

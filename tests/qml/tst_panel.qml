@@ -52,6 +52,13 @@ TestCase {
 
   function countText() { return named("countText") }
   function meterFill() { return named("goalMeterFill") }
+  // The four HabitNameFields differ only in what they say when empty, which
+  // is enough to tell the edit state's two apart from the add field's two.
+  function fieldSaying(placeholder) {
+    return findAll(function (n) { return n.placeholder === placeholder })[0]
+  }
+  function goalField() { return fieldSaying("goal") }
+  function titleField() { return fieldSaying("name") }
   function ghost() { return findAll(function (n) { return n.todayCell !== undefined })[0] }
   function graph() { return findAll(function (n) { return n.habitName !== undefined })[0] }
   function keys() { return findAll(function (n) { return n.blocked !== undefined })[0] }
@@ -461,27 +468,32 @@ TestCase {
     openPanel()
     suite.panel.incrementSelected()
     wait(40)
-    suite.panel.beginEditGoal()
+    suite.panel.beginEdit()
 
     compare(countText().anchors.verticalCenterOffset, 0, "the editor gets a still line")
     compare(countText().opacity, 1)
     compare(countText().text, "1 /", "which is the count, optimistically")
     compare(suite.panel.pendingDelta, 1, "and the write is still in flight")
 
-    suite.panel.cancelGoalEdit()
+    suite.panel.cancelEdit()
     compare(countText().text, "1 / 8", "the roll has its digits back")
     FakeCli.latency = 1
     tryVerify(function () { return FakeCli.countOf("water") === 1 }, 3000)
   }
 
-  function test_logging_while_the_goal_editor_is_open_abandons_it_and_rolls() {
+  function test_logging_while_editing_abandons_it_and_rolls() {
     openPanel()
-    suite.panel.beginEditGoal()
-    verify(suite.panel.editingGoal)
+    suite.panel.beginEdit()
+    verify(suite.panel.editing)
+    wait(20)
+    goalField().name = "12"
+    titleField().name = "hydrate"
 
     suite.panel.incrementSelected()
-    compare(suite.panel.editingGoal, false,
+    compare(suite.panel.editing, false,
             "acting elsewhere abandons an open field, as it does everywhere else")
+    compare(FakeCli.commandsFor("rename").length, 0, "and neither half was written")
+    compare(FakeCli.commandsFor("goal").length, 0)
     verify(ghost().visible, "and the gesture plays normally")
     wait(160)
     compare(countText().text, "1 / 8")
@@ -494,10 +506,225 @@ TestCase {
     rolls.clear()
     shortRolls.clear()
 
-    suite.panel.beginEditGoal()
-    suite.panel.commitGoal("12")
+    suite.panel.beginEdit()
+    wait(20)
+    goalField().name = "12"
+    suite.panel.commitEdit()
     tryVerify(function () { return suite.panel.shownLabel === "3 / 12" }, 3000)
     compare(gestures(), 0, "retargeting a goal is not a count event")
+  }
+
+  // ---- The edit state: goal and name together (DESIGN §6.9) ---------------
+
+  function test_e_opens_the_edit_state_on_the_goal() {
+    openPanel()
+    keys().textKey("e")
+    verify(suite.panel.editing, "`e` opened the edit")
+    compare(suite.panel.editFocus, "goal", "the goal is the edit people come for")
+    wait(20)
+    verify(goalField().editing, "and it holds the keyboard")
+    verify(!titleField().editing, "while the name waits, editable, beside it")
+    compare(goalField().name, "8", "both fields start on what is in the file")
+    compare(titleField().name, "water")
+    compare(countText().text, "0 /", "the count keeps its half of the line")
+    compare(FakeCli.commandsFor("rename").length, 0, "nothing was spawned by opening it")
+    compare(FakeCli.commandsFor("goal").length, 0)
+  }
+
+  function test_arrows_and_tab_move_between_the_fields_without_cancelling() {
+    openPanel()
+    suite.panel.beginEdit()
+    wait(20)
+    goalField().name = "12"
+    titleField().name = "hydrate"
+
+    for (var i = 0; i < 4; i++) {
+      var key = [Qt.Key_Down, Qt.Key_Up, Qt.Key_Tab, Qt.Key_Backtab][i]
+      keyClick(key)
+      wait(20)
+      compare(suite.panel.editFocus, "title", "key " + i + " crossed to the name")
+      verify(titleField().editing)
+      keyClick(key)
+      wait(20)
+      compare(suite.panel.editFocus, "goal", "key " + i + " crossed back")
+      verify(goalField().editing)
+    }
+
+    verify(suite.panel.editing, "eight crossings and the edit is still open")
+    compare(goalField().name, "12", "with everything typed still in the fields")
+    compare(titleField().name, "hydrate")
+    compare(FakeCli.commandsFor("rename").length, 0,
+            "and nothing written by moving between them")
+    compare(FakeCli.commandsFor("goal").length, 0)
+  }
+
+  function test_the_unfocused_field_wears_the_plain_border() {
+    openPanel()
+    // DesignTokens eases the whole palette in over 420ms on creation, and the
+    // ring itself fades on over 120ms. Both have to be finished before these
+    // are sampled, or the value read is a frame of a fade and never arrives
+    // anywhere again.
+    wait(500)
+    suite.panel.beginEdit()
+    wait(300)
+    // Compared as strings throughout: a colour taken off a property is a live
+    // handle on it, and both of these are about to animate to each other's
+    // value -- and one of the two tokens is computed rather than a literal, so
+    // it does not survive Qt.colorEqual against its own written-out form.
+    var ring = String(goalField().border.color)
+    var plain = String(titleField().border.color)
+    verify(ring !== plain, "the focused field is told apart from the other")
+
+    suite.panel.transferEditFocus("title")
+    wait(300) // the ring's 120ms fade across, with room to spare
+    compare(String(titleField().border.color), ring, "the ring arrived on the name")
+    compare(String(goalField().border.color), plain,
+            "and left the goal wearing the plain border")
+  }
+
+  function test_esc_closes_both_fields_and_writes_nothing() {
+    openPanel()
+    suite.panel.beginEdit()
+    wait(20)
+    goalField().name = "12"
+    titleField().name = "hydrate"
+
+    keyClick(Qt.Key_Escape)
+    wait(20)
+    compare(suite.panel.editing, false, "one Escape closed the pair")
+    compare(FakeCli.commandsFor("rename").length, 0)
+    compare(FakeCli.commandsFor("goal").length, 0)
+    compare(suite.panel.selected.name, "water", "and the habit is as it was")
+    compare(suite.panel.selected.goal, 8)
+  }
+
+  function test_enter_with_nothing_changed_spawns_nothing() {
+    openPanel()
+    suite.panel.beginEdit()
+    wait(20)
+    suite.panel.commitEdit()
+    compare(suite.panel.editing, false, "`e` then Enter backs out")
+    compare(FakeCli.commandsFor("rename").length, 0,
+            "without spending a write on saying nothing")
+    compare(FakeCli.commandsFor("goal").length, 0)
+  }
+
+  function test_a_rename_lands_before_the_goal_and_against_the_new_name() {
+    openPanel()
+    suite.panel.beginEdit()
+    wait(20)
+    titleField().name = "hydrate"
+    goalField().name = "12"
+    suite.panel.commitEdit()
+
+    tryVerify(function () { return !suite.panel.editing }, 3000, "the edit closed")
+    var renames = FakeCli.commandsFor("rename")
+    var goals = FakeCli.commandsFor("goal")
+    compare(renames.length, 1)
+    compare(goals.length, 1)
+    compare(renames[0], suite.panel.cliPath + " rename water hydrate --source 0")
+    compare(goals[0], suite.panel.cliPath + " goal hydrate 12 --source 0",
+            "the goal went against the name the habit now has")
+    verify(FakeCli.calls.indexOf(renames[0]) < FakeCli.calls.indexOf(goals[0]),
+           "and the name went first")
+
+    tryVerify(function () { return suite.panel.selected.name === "hydrate" }, 3000)
+    compare(suite.panel.selected.goal, 12)
+    compare(suite.panel.allHabits[0].name, "hydrate", "the habit kept its place")
+  }
+
+  function test_a_refused_rename_stops_the_goal_write() {
+    FakeCli.failRenames = 1
+    openPanel()
+    suite.panel.beginEdit()
+    wait(20)
+    titleField().name = "read"
+    goalField().name = "12"
+    suite.panel.commitEdit()
+
+    tryVerify(function () { return suite.panel.editTitleError !== "" }, 3000,
+              "the reason landed beside the name")
+    compare(suite.panel.editTitleError, "habit 'read' is already defined")
+    compare(suite.panel.editing, true, "with the edit still open on what was typed")
+    compare(suite.panel.editFocus, "title", "and the keyboard on the field to fix")
+    compare(suite.panel.busy, false)
+    compare(FakeCli.commandsFor("goal").length, 0,
+            "nothing was written, so the goal write never went")
+    compare(suite.panel.selected.goal, 8)
+  }
+
+  function test_a_goal_refusal_after_a_rename_keeps_the_new_name() {
+    FakeCli.failGoals = 1
+    openPanel()
+    suite.panel.beginEdit()
+    wait(20)
+    titleField().name = "hydrate"
+    goalField().name = "12"
+    suite.panel.commitEdit()
+
+    tryVerify(function () { return suite.panel.editGoalError !== "" }, 3000,
+              "the reason landed beside the goal")
+    compare(suite.panel.editing, true, "and only the goal is still unsaved")
+    compare(suite.panel.editFocus, "goal")
+    compare(suite.panel.editTargetHabit, "hydrate", "the pin followed the rename")
+    tryVerify(function () { return suite.panel.selected.name === "hydrate" }, 3000,
+              "the new name is already real, and the chips say so")
+    compare(titleField().name, "hydrate")
+    compare(suite.panel.selected.goal, 8, "while the goal is what it always was")
+
+    suite.panel.cancelEdit()
+    compare(suite.panel.selected.name, "hydrate", "Escape discards only the goal")
+  }
+
+  function test_a_backend_without_canRename_keeps_the_goal_only_flow() {
+    FakeCli.canRename = false
+    openPanel()
+    suite.panel.beginEdit()
+    wait(20)
+    compare(suite.panel.editTitleEnabled, false)
+    compare(titleField().visible, false, "there is no name field to reach")
+    verify(goalField().editing, "and the goal has the keyboard, as it always did")
+
+    goalField().name = "12"
+    suite.panel.commitEdit()
+    tryVerify(function () { return suite.panel.selected.goal === 12 }, 3000)
+    compare(FakeCli.commandsFor("rename").length, 0, "with no rename anywhere near it")
+    compare(FakeCli.commandsFor("goal")[0],
+            suite.panel.cliPath + " goal water 12 --source 0")
+  }
+
+  function test_a_backend_with_only_canRename_opens_on_the_name() {
+    FakeCli.canSetGoal = false
+    openPanel()
+    suite.panel.beginEdit()
+    wait(20)
+    compare(suite.panel.editFocus, "title", "the only field there is takes the keyboard")
+    verify(titleField().editing)
+    compare(goalField().visible, false)
+    compare(countText().text, "0 / 8", "the count line stays a count line")
+
+    titleField().name = "hydrate"
+    suite.panel.commitEdit()
+    tryVerify(function () { return suite.panel.selected.name === "hydrate" }, 3000)
+    compare(FakeCli.commandsFor("goal").length, 0)
+  }
+
+  function test_the_pinned_habit_leaving_the_file_withdraws_the_edit() {
+    openPanel()
+    suite.panel.beginEdit()
+    wait(20)
+    titleField().name = "hydrate"
+
+    // Renamed on the phone while the field was open: the habit the edit was
+    // pinned to is not in the file any more.
+    FakeCli.names = ["stretch", "read"]
+    FakeCli.counts = ({ "stretch": 0, "read": 0 })
+    FakeCli.goals = ({ "stretch": 8, "read": 0 })
+    suite.panel.refresh()
+
+    tryVerify(function () { return !suite.panel.editing }, 3000,
+              "the edit went with the habit it was about")
+    compare(FakeCli.commandsFor("rename").length, 0, "and wrote nothing on the way out")
   }
 
   // ---- The keys -----------------------------------------------------------
