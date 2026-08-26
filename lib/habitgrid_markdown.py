@@ -559,6 +559,79 @@ def set_goal(text: str, name: str, goal) -> str:
     return _join(lines, parsed.ends_with_newline)
 
 
+def rename_definition(text: str, old: str, new: str) -> str:
+    """Return `text` with habit `old` called `new` -- log lines and all.
+
+    This is the one write that spans both sections, and that is the whole
+    point of it: the definition line is rewritten *and* every log entry that
+    carries the old spelling, so the habit keeps every count it ever earned.
+    A writer that edited the definition and left the log alone would deliver
+    archive-plus-create wearing rename's name -- the history would go dark the
+    moment the definition stopped matching it -- and it would strand the old
+    name's entries where a habit created under that name later would silently
+    adopt them.
+
+    Only the name's bytes move. The bullet, the indentation, the spacing that
+    leads into a `|`, the goal suffix, the count and a CR are all copied
+    through, exactly as `set_goal` copies the name through: this is an edit of
+    the user's line, not a canonical rebuild of it.
+
+    Raises ValueError for a name SPEC forbids, a habit that is not defined,
+    and a `new` that another definition already owns -- naming the spelling
+    that exists, like `add_definition`, so the fix is obvious. A rename onto a
+    name that differs only in case is *not* a collision when it is the same
+    habit: `Water` -> `water` is exactly the capitalisation repair the check
+    most often stands in the way of, and a habit always matches itself.
+
+    A second definition bearing `old`'s own name refuses the rename, where
+    `set_goal` and `remove_definition` would carry on past it. They touch one
+    line, so a sync-conflict duplicate stays a shadowed duplicate; renaming
+    around one splits the habit in two -- the edited copy walks off with the
+    whole history and the untouched copy is promoted to a defined habit with
+    nothing under it, and no reader of the result could tell they were ever
+    one thing.
+    """
+    cleaned_old = validate_name(old)
+    # Before parse(), like `add_definition`: a refused name leaves the file
+    # exactly as it was rather than half-renamed, and a half-applied rename is
+    # the worst outcome this module has -- it splits one habit into two that
+    # no client can rejoin.
+    cleaned_new = validate_name(new)
+    parsed = parse(text)
+    lines = list(parsed.lines)
+
+    definition = parsed.definition(cleaned_old)
+    if definition is None:
+        raise ValueError(f"habit '{cleaned_old}' is not defined")
+    # An editor prefilled with the name already in the file and submitted
+    # unchanged is how people look at things, not how they edit them: nothing
+    # to write, and not an error either (SPEC's set-goal rule 7).
+    if cleaned_new == cleaned_old:
+        return text
+    if len(_definitions_named(lines, cleaned_old)) > 1:
+        # Renaming around a sync conflict's copy would hand the history to one
+        # line and promote the other to an empty habit -- name the duplication
+        # itself, not a collision the user's new name never caused.
+        raise ValueError(
+            f"habit '{cleaned_old}' is defined more than once"
+            " -- remove the duplicate line first"
+        )
+
+    for other in parsed.definitions:
+        if other.line_index == definition.line_index:
+            continue  # a habit always collides with itself; that is not a collision
+        if other.name.casefold() == cleaned_new.casefold():
+            # Exact is the format rule -- rewriting one habit's log lines to a
+            # name another owns merges two histories -- and case-insensitive is
+            # creation's own validation, reused with creation's message.
+            raise ValueError(f"habit '{other.name}' is already defined")
+
+    lines[definition.line_index] = _with_name(lines[definition.line_index], cleaned_new)
+    for index in _log_entry_indices(lines, cleaned_old):
+        lines[index] = _renamed_entry(lines[index], cleaned_new)
+    return _join(lines, parsed.ends_with_newline)
+
+
 def increment(text: str, name: str, day: str) -> str:
     """Return `text` with habit `name` on `day` counted one higher.
 
@@ -655,6 +728,102 @@ def _with_goal(line: str, goal: int | None) -> str:
 
     target = f" | goal: {goal}" if goal else ""
     return f"{prefix}{kept}{target}{suffix}"
+
+
+def _with_name(line: str, name: str) -> str:
+    """One definition line under a new name, byte for byte otherwise.
+
+    The mirror of `_with_goal`: there the goal was ours and the name the
+    user's, here it is the other way round. The bullet and the indentation in
+    front of the name, the spacing that leads into a `|`, the goal suffix in
+    whatever spelling it already has, and any trailing whitespace or CR are
+    all copied through -- `-   Morning  Café  | goal: 3` renamed comes back as
+    `-   Evening Café  | goal: 3`, not as a canonically rebuilt bullet.
+
+    The caller has already established that this line parsed as a definition,
+    so the match cannot fail.
+    """
+    match = DEFINITION_RE.match(line)
+    assert match is not None  # the parser found a Definition here
+    body = match.group("body")
+    prefix = line[: match.start("body")]  # "- ", with its exact spacing
+    suffix = line[match.end("body"):]  # trailing spaces and a CR, if any
+
+    # `body` already ends at its last non-space character, so a goal-less line
+    # is its own name; a line with a goal keeps the name up to the pipe.
+    name_part, pipe, _ = body.partition("|")
+    kept = name_part.rstrip(" \t") if pipe else body
+    return f"{prefix}{name}{body[len(kept):]}{suffix}"
+
+
+def _renamed_entry(line: str, name: str) -> str:
+    """One log line under a new name, byte for byte otherwise.
+
+    Not `_entry_line`, which writes a canonical bullet: the count, the spacing
+    around the `:` and the line's ending are the user's or another client's,
+    and a rename has no business tidying them on its way past.
+    """
+    match = ENTRY_RE.match(line)
+    assert match is not None  # the caller matched it to find this line
+    return line[: match.start("name")] + name + line[match.end("name"):]
+
+
+def _definitions_named(lines: list[str], name: str) -> list[int]:
+    """Every definition line in the first section bearing exactly `name`.
+
+    `parse()` cannot answer this: reading is first-occurrence-wins, so it
+    hands back one Definition per name and a sync conflict's exact duplicate
+    is already invisible by then. Rename is the one write that has to see it.
+    """
+    heading_index = _find_heading(lines, DEFINITIONS_HEADING, 2)
+    if heading_index < 0:
+        return []
+
+    end = _section_end(lines, heading_index + 1, 2)
+    found = []
+    for index in range(heading_index + 1, end):
+        definition = _parse_definition_line(lines[index], index)
+        if definition is not None and definition.name == name:
+            found.append(index)
+    return found
+
+
+def _log_entry_indices(lines: list[str], name: str) -> list[int]:
+    """Every log line the parser reads as `name`'s count, anywhere in the file.
+
+    Deliberately not `parsed.sections`, which stops at the first `## Log` and
+    hands back the first entry per day: those are *reading* disciplines, and
+    they survive this rewrite untouched, since preserving the order and the
+    count of every line means whichever duplicate won a day's read before the
+    rename wins it after. Rename has the opposite duty -- after it no log line
+    may still carry the old name, or a habit created under that name later
+    would inherit somebody else's leftovers -- so this walks every date
+    section under every `## Log` heading, duplicates included.
+
+    A line the parser does not recognise (`- water: lots`) is an unknown line
+    and is not returned: it was never this habit's history, and the lossless
+    round-trip owns it.
+    """
+    found = []
+    in_log = False
+    in_day = False
+    for index, line in enumerate(lines):
+        level = _heading_level(line)
+        if 0 < level <= 2:
+            in_log = level == 2 and _heading_title(line) == LOG_HEADING
+            in_day = False
+            continue
+        if level == 3:
+            # Level 4 and deeper do not end a date section, exactly as
+            # `_section_end` has it, so they are left to fall through.
+            in_day = in_log and bool(DATE_RE.match(_heading_title(line)))
+            continue
+        if not in_day:
+            continue
+        match = ENTRY_RE.match(line)
+        if match and match.group("name").strip() == name:
+            found.append(index)
+    return found
 
 
 def _insert_definitions_heading(

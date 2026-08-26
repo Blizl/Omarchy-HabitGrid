@@ -550,6 +550,215 @@ class SetGoalTest(unittest.TestCase):
                          [d.name for d in markdown.parse(result).definitions])
 
 
+class RenameDefinitionTest(unittest.TestCase):
+    """`habitgrid rename water hydrate`: the name moves and the history with it."""
+
+    # The same handwritten file `set_goal` is tested against, with log lines
+    # that carry their own spacing: a rename touches both sections, so both
+    # have to come back with everything but the name untouched.
+    HANDWRITTEN = (
+        "## Definitions\n"
+        "\n"
+        "-   Morning  Café  |  goal:  3\n"
+        "-\tread\n"
+        "\n"
+        "## Log\n"
+        "\n"
+        "### 2026-08-21\n"
+        "\n"
+        "-  Morning  Café :  2\n"
+        "-\tread: 1\n"
+    )
+
+    def test_renames_the_definition_line(self):
+        result = markdown.rename_definition(SPEC_EXAMPLE, "water", "hydrate")
+        self.assertIn("- hydrate | goal: 8\n", result)
+        self.assertEqual(["hydrate", "exercise", "read"],
+                         [d.name for d in markdown.parse(result).definitions])
+
+    def test_the_history_follows_the_name(self):
+        result = markdown.rename_definition(SPEC_EXAMPLE, "water", "hydrate")
+        parsed = markdown.parse(result)
+        self.assertEqual({"2026-08-21": 5, "2026-08-20": 8}, parsed.history("hydrate"))
+        self.assertEqual({}, parsed.history("water"), "and nothing is left behind")
+
+    def test_changes_nothing_but_the_lines_that_carried_the_name(self):
+        result = markdown.rename_definition(SPEC_EXAMPLE, "water", "hydrate")
+        before = SPEC_EXAMPLE.split("\n")
+        after = result.split("\n")
+        self.assertEqual(len(before), len(after))
+        differing = [i for i, (a, b) in enumerate(zip(before, after)) if a != b]
+        self.assertEqual(3, len(differing), "the definition and its two log lines")
+
+    def test_keeps_the_goal_parts_own_spacing(self):
+        result = markdown.rename_definition(self.HANDWRITTEN, "Morning  Café", "Evening Café")
+        self.assertIn("-   Evening Café  |  goal:  3\n", result)
+        self.assertEqual(3, markdown.parse(result).definition("Evening Café").goal)
+
+    def test_keeps_the_bullets_indentation_and_a_tab(self):
+        result = markdown.rename_definition(self.HANDWRITTEN, "read", "reading")
+        self.assertIn("-\treading\n", result)
+        self.assertIn("-\treading: 1\n", result)
+
+    def test_keeps_a_log_lines_own_spacing_around_the_colon(self):
+        result = markdown.rename_definition(self.HANDWRITTEN, "Morning  Café", "Evening Café")
+        self.assertIn("-  Evening Café :  2\n", result)
+        self.assertEqual(2, markdown.parse(result).count_on("2026-08-21", "Evening Café"))
+
+    def test_keeps_carriage_returns_on_a_crlf_file(self):
+        source = ("# Habits\r\n\r\n## Definitions\r\n\r\n- water | goal: 8\r\n"
+                  "\r\n## Log\r\n\r\n### 2026-08-21\r\n\r\n- water: 5\r\n")
+        result = markdown.rename_definition(source, "water", "hydrate")
+        self.assertIn("- hydrate | goal: 8\r\n", result)
+        self.assertIn("- hydrate: 5\r\n", result)
+        self.assertEqual(source.count("\r\n"), result.count("\r\n"))
+
+    def test_keeps_a_file_without_a_trailing_newline(self):
+        source = "## Definitions\n\n- water\n\n## Log\n\n### 2026-08-21\n\n- water: 5"
+        result = markdown.rename_definition(source, "water", "hydrate")
+        self.assertEqual("## Definitions\n\n- hydrate\n\n## Log\n\n### 2026-08-21\n\n- hydrate: 5",
+                         result)
+
+    def test_trims_the_new_name_before_writing_it(self):
+        result = markdown.rename_definition(SPEC_EXAMPLE, "water", "  hydrate  ")
+        self.assertIn("- hydrate | goal: 8\n", result)
+        self.assertIn("- hydrate: 5\n", result)
+
+    def test_refuses_a_new_name_spec_forbids(self):
+        for name in ("", "  ", "a:b", "a|b"):
+            with self.assertRaises(ValueError, msg=name):
+                markdown.rename_definition(SPEC_EXAMPLE, "water", name)
+
+    def test_refuses_a_new_name_that_would_span_two_lines(self):
+        with self.assertRaises(ValueError) as raised:
+            markdown.rename_definition(SPEC_EXAMPLE, "water", "hydrate\n- exercise")
+        self.assertIn("single line", str(raised.exception))
+
+    def test_the_message_for_a_forbidden_name_is_the_one_add_gives(self):
+        with self.assertRaises(ValueError) as raised:
+            markdown.rename_definition(SPEC_EXAMPLE, "water", "goal: 8")
+        self.assertIn("must not contain", str(raised.exception))
+
+    def test_refuses_an_old_name_that_is_not_defined(self):
+        with self.assertRaises(ValueError) as raised:
+            markdown.rename_definition(SPEC_EXAMPLE, "stretch", "reach")
+        self.assertIn("not defined", str(raised.exception))
+
+    def test_a_logged_but_undefined_habit_is_not_defined(self):
+        source = markdown.increment(SPEC_EXAMPLE, "stretch", "2026-08-21")
+        with self.assertRaises(ValueError):
+            markdown.rename_definition(source, "stretch", "reach")
+
+    def test_refuses_a_collision_naming_the_spelling_that_exists(self):
+        with self.assertRaises(ValueError) as raised:
+            markdown.rename_definition(SPEC_EXAMPLE, "water", "read")
+        self.assertEqual("habit 'read' is already defined", str(raised.exception))
+
+    def test_refuses_a_collision_that_differs_only_in_case(self):
+        """Merging two histories is the harm; the message names the survivor."""
+        for name in ("Read", "READ", "rEaD"):
+            with self.assertRaises(ValueError, msg=name) as raised:
+                markdown.rename_definition(SPEC_EXAMPLE, "water", name)
+            self.assertEqual("habit 'read' is already defined", str(raised.exception))
+
+    def test_names_the_existing_spelling_whichever_way_round_it_is(self):
+        source = markdown.add_definition(SPEC_EXAMPLE, "Yoga")
+        with self.assertRaises(ValueError) as raised:
+            markdown.rename_definition(source, "water", "yoga")
+        self.assertEqual("habit 'Yoga' is already defined", str(raised.exception))
+
+    def test_a_case_only_rename_is_allowed_and_the_log_follows_it(self):
+        """`Water` -> `water` is the repair the case check most often blocks."""
+        result = markdown.rename_definition(SPEC_EXAMPLE, "water", "Water")
+        parsed = markdown.parse(result)
+        self.assertEqual("Water", parsed.definitions[0].name)
+        self.assertEqual({"2026-08-21": 5, "2026-08-20": 8}, parsed.history("Water"))
+        self.assertEqual({}, parsed.history("water"))
+
+    def test_a_case_only_rename_still_refuses_a_genuinely_separate_habit(self):
+        source = markdown.add_definition(SPEC_EXAMPLE, "Water intake")
+        with self.assertRaises(ValueError):
+            markdown.rename_definition(source, "Water intake", "water")
+
+    def test_a_name_that_only_shares_a_prefix_is_a_rename_not_a_collision(self):
+        result = markdown.rename_definition(SPEC_EXAMPLE, "water", "water intake")
+        self.assertIn("- water intake | goal: 8\n", result)
+        self.assertIn("- water intake: 5\n", result)
+
+    def test_renaming_a_habit_to_its_own_name_changes_nothing(self):
+        self.assertEqual(SPEC_EXAMPLE, markdown.rename_definition(SPEC_EXAMPLE, "water", "water"))
+
+    def test_a_new_name_that_only_differs_by_whitespace_is_the_same_no_op(self):
+        self.assertEqual(SPEC_EXAMPLE,
+                         markdown.rename_definition(SPEC_EXAMPLE, "water", "  water  "))
+
+    def test_a_duplicate_definition_of_the_old_name_refuses_the_rename(self):
+        """Renaming around a sync conflict's copy would split one habit in two."""
+        source = ("## Definitions\n\n- water | goal: 8\n- read\n- water\n\n"
+                  "## Log\n\n### 2026-08-21\n\n- water: 5\n")
+        with self.assertRaises(ValueError) as raised:
+            markdown.rename_definition(source, "water", "hydrate")
+        self.assertEqual(
+            "habit 'water' is defined more than once"
+            " -- remove the duplicate line first",
+            str(raised.exception),
+        )
+
+    def test_every_matching_log_line_migrates_duplicates_included(self):
+        result = markdown.rename_definition(PreservationTest.MESSY, "water", "hydrate")
+        for line in ("- hydrate: 5", "- hydrate: 99", "- hydrate: 1000", "- hydrate: 8"):
+            self.assertIn(line, result)
+        self.assertNotIn("- water:", result, "no log line may still carry the old name")
+
+    def test_preserves_everything_it_does_not_understand(self):
+        result = markdown.rename_definition(PreservationTest.MESSY, "water", "hydrate")
+        for line in ("tags: [habits]", "<!-- synced from the phone -->",
+                     "Some prose the user typed. Do not touch.",
+                     "- read | goal: lots", "- broken: name",
+                     "- this looks like a bullet but is not a habit line",
+                     "- exercise: lots", "> a quote inside the day"):
+            self.assertIn(line, result)
+
+    def test_only_the_first_definitions_section_is_written_to(self):
+        source = ("## Definitions\n\n- water\n\n## Log\n\n### 2026-08-21\n\n"
+                  "- water: 1\n\n## Definitions\n\n- from-a-sync-conflict\n")
+        with self.assertRaises(ValueError):
+            markdown.rename_definition(source, "from-a-sync-conflict", "sorted")
+        result = markdown.rename_definition(source, "water", "hydrate")
+        self.assertIn("- hydrate\n", result)
+        self.assertIn("- from-a-sync-conflict", result)
+
+    def test_a_habit_keeps_its_place_in_the_list(self):
+        """A rename is not a delete-and-re-add: the chips must not move."""
+        result = markdown.rename_definition(SPEC_EXAMPLE, "exercise", "workout")
+        self.assertEqual(["water", "workout", "read"],
+                         [d.name for d in markdown.parse(result).definitions])
+
+    def test_renaming_there_and_back_round_trips_byte_for_byte(self):
+        there = markdown.rename_definition(SPEC_EXAMPLE, "water", "hydrate")
+        self.assertEqual(SPEC_EXAMPLE, markdown.rename_definition(there, "hydrate", "water"))
+
+    def test_the_history_reads_identically_under_the_new_name(self):
+        before = markdown.parse(SPEC_EXAMPLE).history("water")
+        after = markdown.parse(
+            markdown.rename_definition(SPEC_EXAMPLE, "water", "hydrate")).history("hydrate")
+        self.assertEqual(before, after)
+
+    def test_adopts_log_entries_that_already_stood_under_the_new_name(self):
+        """SPEC: `- N: 4` bullets predating the rename become its history."""
+        source = markdown.increment(SPEC_EXAMPLE, "hydrate", "2026-08-19")
+        result = markdown.rename_definition(source, "water", "hydrate")
+        self.assertEqual({"2026-08-21": 5, "2026-08-20": 8, "2026-08-19": 1},
+                         markdown.parse(result).history("hydrate"))
+
+    def test_a_malformed_count_line_is_not_touched(self):
+        source = ("## Definitions\n\n- water\n\n## Log\n\n### 2026-08-21\n\n"
+                  "- water: lots\n- water: 5\n")
+        result = markdown.rename_definition(source, "water", "hydrate")
+        self.assertIn("- water: lots\n", result, "never this habit's history")
+        self.assertIn("- hydrate: 5\n", result)
+
+
 class RemoveDefinitionTest(unittest.TestCase):
     """Deleting a habit: the definition goes, every logged count stays."""
 

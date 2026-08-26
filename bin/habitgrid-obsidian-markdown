@@ -27,6 +27,11 @@ your own backend"):
            one) taken off. Nothing but that line's goal is touched -- the name
            keeps the spelling it had. The optional verb behind the panel's `e`;
            `list` advertises it as "canSetGoal": true.
+    habitgrid-obsidian-markdown rename <name> <new-name>
+        -> the updated habit object, after the habit's name is rewritten on
+           its definition line *and* on every log line that carried it, so the
+           habit keeps every count it ever earned. The other half of the
+           panel's `e`; `list` advertises it as "canRename": true.
 
 Configuration arrives in the environment, as the contract specifies:
 
@@ -80,6 +85,13 @@ def main(argv: list[str]) -> int:
         name = markdown.validate_name(args.habit)
         text = _set_goal(path, text, name, args.goal)
         json.dump(_habit_json(markdown.parse(text), name, today, history_days), sys.stdout)
+    elif args.command == "rename":
+        name = markdown.validate_name(args.habit)
+        new_name = markdown.validate_name(args.new_name)
+        text = _rename(path, text, name, new_name)
+        # The habit under the name it now has: the caller asked what it is
+        # called, and the answer is what the panel selects afterwards.
+        json.dump(_habit_json(markdown.parse(text), new_name, today, history_days), sys.stdout)
     elif args.command == "remove":
         name = markdown.validate_name(args.habit)
         _remove(path, text, name)
@@ -105,13 +117,15 @@ def main(argv: list[str]) -> int:
         # `canAdd` and `canRemove` are what put the panel's + and its `d` on
         # screen: unlike `canIncrement` they have to be stated, since a backend
         # that never heard of a verb cannot be assumed to implement it. They
-        # are three flags rather than one because they are three optional
-        # verbs: a backend written against the contract before `remove` existed
-        # says `canAdd: true` and would fail the moment the panel asked it to
-        # delete, and one written before `set-goal` would fail on `e`.
+        # are four flags rather than one because they are four optional verbs:
+        # a backend written against the contract before `remove` existed says
+        # `canAdd: true` and would fail the moment the panel asked it to
+        # delete, one written before `set-goal` would fail on `e`, and one
+        # written before `rename` would fail on the name field `e` now opens.
         json.dump(
             {"habits": habits, "years": _years_in(parsed),
-             "canAdd": True, "canRemove": True, "canSetGoal": True},
+             "canAdd": True, "canRemove": True, "canSetGoal": True,
+             "canRename": True},
             sys.stdout,
         )
 
@@ -150,6 +164,12 @@ def build_parser() -> argparse.ArgumentParser:
     # still typing in. Required rather than optional because the argument that
     # would go missing is the one that means "take the goal away".
     goal_setting.add_argument("goal", help="times per day to aim for, or 0 to clear the goal")
+
+    renaming = commands.add_parser(
+        "rename", help="change a habit's name, in the log as well as the list")
+    renaming.add_argument("habit", help="habit name as written under ## Definitions")
+    renaming.add_argument("new_name", metavar="new-name",
+                          help="the name it should have from now on")
     return parser
 
 
@@ -217,6 +237,24 @@ def _set_goal(path: str, text: str, name: str, goal: str) -> str:
     every other device a pull.
     """
     updated = markdown.set_goal(text, name, goal)
+    if updated != text:
+        markdown.write_atomically(path, updated)
+    return updated
+
+
+def _rename(path: str, text: str, old: str, new: str) -> str:
+    """Rename a habit and write the file back. Returns the new text.
+
+    A refused rename -- an empty or forbidden name, a habit that is not
+    defined, a name another habit already owns -- raises before anything is
+    written. That matters more here than anywhere else: this is the one write
+    that touches two sections, and a half-applied rename would split one habit
+    into two that no client could rejoin. A name that is already what it is
+    asked to be writes nothing at all, for `_set_goal`'s reason: the file is in
+    a synced folder, and a no-op rewrite would still cost every other device a
+    pull.
+    """
+    updated = markdown.rename_definition(text, old, new)
     if updated != text:
         markdown.write_atomically(path, updated)
     return updated

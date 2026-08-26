@@ -286,6 +286,41 @@ assert_exit_code 1 "$status"
 assert_contains "$message" "cannot change goals"
 pass "a habit whose source cannot retarget is left alone, with a reason"
 
+# --------------------------------------------------------------------------
+# Renaming goes to the source that HAS the habit, like retargeting
+# --------------------------------------------------------------------------
+assert_eq "$(printf '%s' "$view" | json_field sources.0.canRename)" "True"
+assert_eq "$(printf '%s' "$view" | json_field sources.1.canRename)" "False"
+assert_eq "$(printf '%s' "$view" | json_field habits.0.canRename)" "True"
+assert_eq "$(printf '%s' "$view" | json_field canRename)" "True"
+assert_eq "$("$HABITGRID" --date "$TODAY" view --habit coffee --source 0 | json_field canRename)" "False"
+pass "canRename is reported per source and per chip, and follows the selection"
+
+assert_eq "$("$HABITGRID" --date "$TODAY" rename water hydrate)" "hydrate"
+assert_contains "$(cat "$HABITS")" "- hydrate | goal: 4"
+assert_contains "$(cat "$HABITS")" "- hydrate: "
+assert_not_contains "$(cat "$HABITS")" "- water"
+pass "rename finds the source that has the habit, and the log follows the name"
+
+"$HABITGRID" --date "$TODAY" rename hydrate water >/dev/null
+
+set +e
+message="$("$HABITGRID" --date "$TODAY" rename coffee decaf 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_contains "$message" "cannot rename habits"
+assert_contains "$(cat "$STATE")" "coffee"
+pass "a habit whose source cannot rename is left alone, with a reason"
+
+set +e
+message="$("$HABITGRID" --date "$TODAY" rename nowhere somewhere 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_contains "$message" "no source has a habit called nowhere"
+pass "a rename with no source to go to says which name it could not find"
+
 set +e
 message="$("$HABITGRID" --date "$TODAY" remove coffee 2>&1 >/dev/null)"
 status=$?

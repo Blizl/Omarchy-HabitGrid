@@ -25,6 +25,10 @@ nothing about markdown, Obsidian or HTTP.
                                   change a habit's daily goal (the panel's
                                   `e`). A goal of 0, or an empty one, takes the
                                   goal away and leaves the habit tracked.
+  habitgrid rename <habit> <new-name> [--source N]
+                                  change a habit's name everywhere in its
+                                  source -- the definition and every log line
+                                  follow it (the panel's `e`).
   habitgrid config [--json]       the effective configuration, defaults included
   habitgrid backend               path of the first source's backend executable
 
@@ -67,6 +71,7 @@ class LoadedSource:
     can_add: bool = False
     can_remove: bool = False
     can_set_goal: bool = False
+    can_rename: bool = False
     years: list = field(default_factory=list)
     error: str = ""
 
@@ -91,6 +96,8 @@ def main(argv: list[str]) -> int:
         return run_remove(config, today, args.habit, args.source)
     if args.command == "goal":
         return run_set_goal(config, today, args.habit, args.goal, args.source)
+    if args.command == "rename":
+        return run_rename(config, today, args.habit, args.new_name, args.source)
     if args.command == "list":
         return run_list(config, today, year)
     return run_view(config, today, year, args.habit, args.source)
@@ -137,6 +144,12 @@ def build_parser() -> argparse.ArgumentParser:
     # is the one that gets to say what a goal may be.
     goal_setting.add_argument("goal", help="times per day to aim for, or 0 to clear the goal")
     goal_setting.add_argument("--source", type=int, help="index of the habit's source")
+
+    renaming = commands.add_parser("rename", help="change a habit's name, log lines and all")
+    renaming.add_argument("habit", help="name of the habit to rename")
+    renaming.add_argument("new_name", metavar="new-name",
+                          help="the name it should have from now on")
+    renaming.add_argument("--source", type=int, help="index of the habit's source")
 
     config = commands.add_parser("config", help="show the effective configuration")
     config.add_argument("--json", action="store_true", help="machine-readable output")
@@ -317,14 +330,45 @@ def run_set_goal(config, today: date, habit: str, goal: str,
     return 0
 
 
+def run_rename(config, today: date, habit: str, new_name: str,
+               source_index: int | None) -> int:
+    """rename: give a habit another name, then print the name it now has."""
+    name = habit.strip()
+    wanted = new_name.strip()
+    # Both ends, and before anything is looked up: `rename water ""` is a
+    # request with no answer, and so is `rename "" water`.
+    if not name or not wanted:
+        print("habitgrid: habit name must not be empty", file=sys.stderr)
+        return 2
+
+    source, problem = choose_source_owning(
+        config, today, name, source_index,
+        lambda loaded: loaded.can_rename, "cannot rename habits")
+    if source is None:
+        print(f"habitgrid: {problem}", file=sys.stderr)
+        return 1
+
+    backend_path = configuration.resolve_backend(source.backend, PLUGIN_DIR)
+    payload, error = call_backend(source, backend_path, today, ["rename", name, wanted])
+    if error:
+        print(f"habitgrid: {error}", file=sys.stderr)
+        return 1
+
+    # The name the backend stored, like `add`: the panel selects what this
+    # prints, and only the backend knows what it made of what it was given.
+    stored = payload.get("name") if isinstance(payload, dict) else None
+    print(stored if isinstance(stored, str) and stored.strip() else wanted)
+    return 0
+
+
 def choose_source_owning(config, today: date, name: str, source_index: int | None,
                          permits, refusal: str):
     """Which source should apply a change to the habit it already has.
 
-    Unlike `add` -- which goes to whichever source *takes* new habits -- both
-    `remove` and `goal` have to find the source that already holds this one, so
-    this is `increment`'s lookup with an advertised flag in place of
-    `canIncrement`. There is no single-source shortcut either: these flags have
+    Unlike `add` -- which goes to whichever source *takes* new habits --
+    `remove`, `goal` and `rename` all have to find the source that already
+    holds this one, so this is `increment`'s lookup with an advertised flag in
+    place of `canIncrement`. There is no single-source shortcut either: these flags have
     to be stated, so a lone GitHub source must be told apart from a lone
     markdown one before the panel is allowed to think anything can be changed.
 
@@ -427,6 +471,7 @@ def load_sources(config, today: date, year: int | None) -> list[LoadedSource]:
                 can_add=can_add(payload),
                 can_remove=can_remove(payload),
                 can_set_goal=can_set_goal(payload),
+                can_rename=can_rename(payload),
                 years=reported_years(payload),
                 error=error,
             )
@@ -490,6 +535,18 @@ def can_set_goal(payload) -> bool:
     a key it cannot answer. Like `canAdd`, silence means no.
     """
     return isinstance(payload, dict) and payload.get("canSetGoal") is True
+
+
+def can_rename(payload) -> bool:
+    """Whether the backend can give a habit it already has another name.
+
+    A fourth flag, for the reason there was a third: one flag per optional
+    verb is the only rule under which an older backend never meets a key it
+    cannot answer. And this verb asks for more than the others -- the habit's
+    whole history has to follow the name -- so a backend that can only rewrite
+    a definition line must not advertise it. Like `canAdd`, silence means no.
+    """
+    return isinstance(payload, dict) and payload.get("canRename") is True
 
 
 def call_backend(source, backend_path: str, today: date, arguments: list[str]):
@@ -576,6 +633,7 @@ def build_view(config, today: date, year: int | None, loaded: list[LoadedSource]
                 "canAdd": source.can_add,
                 "canRemove": source.can_remove,
                 "canSetGoal": source.can_set_goal,
+                "canRename": source.can_rename,
                 "error": source.error,
             }
             for source in loaded
@@ -591,10 +649,11 @@ def build_view(config, today: date, year: int | None, loaded: list[LoadedSource]
         "selectedSource": chosen[0].source.index if chosen else -1,
         "canIncrement": bool(chosen and chosen[0].can_increment),
         # Unlike `canAdd`, deleting is always about one habit in particular, so
-        # this flag -- like `canIncrement` -- describes the selected one. So
-        # does retargeting: `e` edits the goal of the habit on screen.
+        # this flag -- like `canIncrement` -- describes the selected one. So do
+        # both halves of `e`: it edits the habit on screen.
         "canRemove": bool(chosen and chosen[0].can_remove),
         "canSetGoal": bool(chosen and chosen[0].can_set_goal),
+        "canRename": bool(chosen and chosen[0].can_rename),
         "habits": [
             summarize_entry(source, habit, today, year) for source, habit in entries
         ],
@@ -609,6 +668,7 @@ def summarize_entry(source: LoadedSource, habit, today: date, year: int | None) 
     summary["canIncrement"] = source.can_increment
     summary["canRemove"] = source.can_remove
     summary["canSetGoal"] = source.can_set_goal
+    summary["canRename"] = source.can_rename
     return summary
 
 

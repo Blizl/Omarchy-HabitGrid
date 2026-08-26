@@ -250,6 +250,78 @@ assert_eq "$(diff "$WORK_DIR/before-refused-goal.md" "$habits_file" | wc -l)" "0
 pass "a refused set-goal leaves the file untouched"
 
 # --------------------------------------------------------------------------
+# rename: the other half of the panel's `e` -- the log follows the name
+# --------------------------------------------------------------------------
+assert_eq "$("$MARKDOWN_BACKEND" list | json_field canRename)" "True"
+pass "list advertises that this backend can rename habits"
+
+"$MARKDOWN_BACKEND" increment stretch >/dev/null
+counted="$("$MARKDOWN_BACKEND" increment stretch | json_field today)"
+
+output="$("$MARKDOWN_BACKEND" rename stretch reach)"
+assert_eq "$(printf '%s' "$output" | json_field name)" "reach"
+assert_eq "$(printf '%s' "$output" | json_field today)" "$counted" "the history came with it"
+assert_contains "$(cat "$habits_file")" "- reach"
+assert_not_contains "$(cat "$habits_file")" "stretch"
+pass "rename rewrites the definition and every log line, and reports the habit back"
+
+assert_eq "$("$MARKDOWN_BACKEND" list | python3 -c 'import json,sys; print([h["name"] for h in json.load(sys.stdin)["habits"]])')" "['water', 'exercise', 'read', 'reach', 'pushups']"
+pass "a renamed habit stays exactly where it was in the chip row"
+
+# The user's own line, on both sides of the file: only the name is ours.
+renaming="$WORK_DIR/renaming.md"
+printf '## Definitions\n\n-   Morning  Caf\xc3\xa9  |  goal:  3\n\n## Log\n\n### 2026-08-21\n\n-  Morning  Caf\xc3\xa9 :  2\n' >"$renaming"
+"$MARKDOWN_BACKEND" --file "$renaming" rename "Morning  Café" "Evening Café" >/dev/null
+assert_contains "$(cat "$renaming")" "-   Evening Café  |  goal:  3"
+assert_contains "$(cat "$renaming")" "-  Evening Café :  2"
+pass "only the name is rewritten; the goal and the counts keep their own spacing"
+
+# A no-op must not touch the file at all: it lives in a synced folder, and an
+# atomic write replaces the inode, so the inode is the proof.
+before_inode="$(stat -c %i "$renaming")"
+"$MARKDOWN_BACKEND" --file "$renaming" rename "Evening Café" "Evening Café" >/dev/null
+assert_eq "$(stat -c %i "$renaming")" "$before_inode"
+pass "renaming a habit to the name it already has writes nothing at all"
+
+cp "$habits_file" "$WORK_DIR/before-refused-rename.md"
+
+set +e
+stderr_output="$("$MARKDOWN_BACKEND" rename nowhere somewhere 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_contains "$stderr_output" "not defined"
+pass "renaming a habit that is not defined is refused"
+
+set +e
+stderr_output="$("$MARKDOWN_BACKEND" rename reach WATER 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_contains "$stderr_output" "habit 'water' is already defined"
+pass "a collision is refused naming the spelling that already exists"
+
+set +e
+stderr_output="$("$MARKDOWN_BACKEND" rename reach "bad:name" 2>&1 >/dev/null)"
+status=$?
+set -e
+assert_exit_code 1 "$status"
+assert_contains "$stderr_output" "must not contain"
+pass "a new name with a forbidden character is refused"
+
+set +e
+"$MARKDOWN_BACKEND" rename reach >/dev/null 2>&1
+status=$?
+set -e
+[[ "$status" -ne 0 ]] || fail "rename without a new name should fail"
+pass "the new name is required, so a missing argument never renames anything"
+
+assert_eq "$(diff "$WORK_DIR/before-refused-rename.md" "$habits_file" | wc -l)" "0"
+pass "a refused rename leaves the file untouched"
+
+"$MARKDOWN_BACKEND" rename reach stretch >/dev/null
+
+# --------------------------------------------------------------------------
 # remove: the panel's `d`, definition-only
 # --------------------------------------------------------------------------
 assert_eq "$("$MARKDOWN_BACKEND" list | json_field canRemove)" "True"
