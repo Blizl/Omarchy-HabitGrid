@@ -83,10 +83,8 @@ class Config:
 
     @property
     def display_sources(self) -> tuple[Source, ...]:
-        """Sources in chip order: the ones you can log to first."""
-        writable = [s for s in self.sources if s.backend == WRITABLE_BACKEND]
-        others = [s for s in self.sources if s.backend != WRITABLE_BACKEND]
-        return tuple(writable + others)
+        """Sources in chip order: preserves the configured `sources` order."""
+        return self.sources
 
     @property
     def backend(self) -> str:

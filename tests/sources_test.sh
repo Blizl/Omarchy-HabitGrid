@@ -249,29 +249,31 @@ assert_eq "$("$HABITGRID" --date "$TODAY" remove posture)" "posture"
 assert_not_contains "$(cat "$HABITS")" "- posture"
 pass "remove finds the source that has the habit, wherever it sits"
 
-# Chips put the loggable markdown source first whatever the config order, so
-# source 0 of the *view* is the markdown one however it was listed.
+# Chips preserve config order ([fake, markdown]), so source 0 of the view is
+# the fake backend and source 1 is markdown.
 view="$("$HABITGRID" --date "$TODAY" view)"
-assert_eq "$(printf '%s' "$view" | json_field sources.0.canRemove)" "True"
-assert_eq "$(printf '%s' "$view" | json_field sources.1.canRemove)" "False"
-assert_eq "$(printf '%s' "$view" | json_field habits.0.canRemove)" "True"
+assert_eq "$(printf '%s' "$view" | json_field sources.0.canRemove)" "False"
+assert_eq "$(printf '%s' "$view" | json_field sources.1.canRemove)" "True"
+assert_eq "$(printf '%s' "$view" | json_field habits.0.canRemove)" "False"
+assert_eq "$(printf '%s' "$view" | json_field habits.2.canRemove)" "True"
 pass "canRemove is reported per source and per chip"
 
 # Unlike canAdd -- which is about the panel, since a new habit has no source
 # yet -- deleting is always about one habit, so the flag follows the selection.
-assert_eq "$(printf '%s' "$view" | json_field selected)" "water"
-assert_eq "$(printf '%s' "$view" | json_field canRemove)" "True"
-assert_eq "$("$HABITGRID" --date "$TODAY" view --habit coffee --source 0 | json_field canRemove)" "False"
+assert_eq "$(printf '%s' "$view" | json_field selected)" "coffee"
+assert_eq "$(printf '%s' "$view" | json_field canRemove)" "False"
+assert_eq "$("$HABITGRID" --date "$TODAY" view --habit water --source 1 | json_field canRemove)" "True"
 pass "the panel's canRemove is the selected habit's, not the whole panel's"
 
 # --------------------------------------------------------------------------
 # Retargeting goes to the source that HAS the habit, like removing
 # --------------------------------------------------------------------------
-assert_eq "$(printf '%s' "$view" | json_field sources.0.canSetGoal)" "True"
-assert_eq "$(printf '%s' "$view" | json_field sources.1.canSetGoal)" "False"
-assert_eq "$(printf '%s' "$view" | json_field habits.0.canSetGoal)" "True"
-assert_eq "$(printf '%s' "$view" | json_field canSetGoal)" "True"
-assert_eq "$("$HABITGRID" --date "$TODAY" view --habit coffee --source 0 | json_field canSetGoal)" "False"
+assert_eq "$(printf '%s' "$view" | json_field sources.0.canSetGoal)" "False"
+assert_eq "$(printf '%s' "$view" | json_field sources.1.canSetGoal)" "True"
+assert_eq "$(printf '%s' "$view" | json_field habits.0.canSetGoal)" "False"
+assert_eq "$(printf '%s' "$view" | json_field habits.2.canSetGoal)" "True"
+assert_eq "$(printf '%s' "$view" | json_field canSetGoal)" "False"
+assert_eq "$("$HABITGRID" --date "$TODAY" view --habit water --source 1 | json_field canSetGoal)" "True"
 pass "canSetGoal is reported per source and per chip, and follows the selection"
 
 assert_eq "$("$HABITGRID" --date "$TODAY" goal water 4)" "4"
@@ -289,11 +291,12 @@ pass "a habit whose source cannot retarget is left alone, with a reason"
 # --------------------------------------------------------------------------
 # Renaming goes to the source that HAS the habit, like retargeting
 # --------------------------------------------------------------------------
-assert_eq "$(printf '%s' "$view" | json_field sources.0.canRename)" "True"
-assert_eq "$(printf '%s' "$view" | json_field sources.1.canRename)" "False"
-assert_eq "$(printf '%s' "$view" | json_field habits.0.canRename)" "True"
-assert_eq "$(printf '%s' "$view" | json_field canRename)" "True"
-assert_eq "$("$HABITGRID" --date "$TODAY" view --habit coffee --source 0 | json_field canRename)" "False"
+assert_eq "$(printf '%s' "$view" | json_field sources.0.canRename)" "False"
+assert_eq "$(printf '%s' "$view" | json_field sources.1.canRename)" "True"
+assert_eq "$(printf '%s' "$view" | json_field habits.0.canRename)" "False"
+assert_eq "$(printf '%s' "$view" | json_field habits.2.canRename)" "True"
+assert_eq "$(printf '%s' "$view" | json_field canRename)" "False"
+assert_eq "$("$HABITGRID" --date "$TODAY" view --habit water --source 1 | json_field canRename)" "True"
 pass "canRename is reported per source and per chip, and follows the selection"
 
 assert_eq "$("$HABITGRID" --date "$TODAY" rename water hydrate)" "hydrate"

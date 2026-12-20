@@ -163,17 +163,15 @@ class SourcesTest(unittest.TestCase):
         self.assertEqual(1, len(config.sources))
         self.assertEqual("obsidian-markdown", config.sources[0].backend)
 
-    def test_habits_you_can_log_come_first(self):
+    def test_display_sources_preserves_config_order(self):
         config = configuration.load(self.write({
             "sources": [
                 {"backend": "github-contributions", "username": "octocat"},
                 {"backend": "obsidian-markdown", "file": "~/Habits.md"},
             ]
         }))
-        # Config order is preserved for routing...
         self.assertEqual([0, 1], [source.index for source in config.sources])
-        # ...but the chip row leads with the writable source.
-        self.assertEqual(["obsidian-markdown", "github-contributions"],
+        self.assertEqual(["github-contributions", "obsidian-markdown"],
                          [source.backend for source in config.display_sources])
 
     def test_a_source_without_a_backend_is_skipped_with_a_warning(self):
