@@ -75,9 +75,9 @@ Panel {
   }
 
   // ---- Chips (DESIGN §15.5, §15.7) --------------------------------------
-  readonly property int maxChips: 8
-  readonly property var habits: allHabits.slice(0, maxChips)
-  readonly property int hiddenChips: Math.max(0, allHabits.length - maxChips)
+  // All habits live in a horizontally scrollable strip (`chipFlick`) so long
+  // lists never overflow the panel edge and every habit stays clickable.
+  readonly property var habits: allHabits
   readonly property int sourceCount: view && view.sources ? view.sources.length : 1
   readonly property int pullIntervalSeconds: view && view.sync && view.sync.pullIntervalSeconds
     ? view.sync.pullIntervalSeconds : 30
@@ -540,8 +540,14 @@ Panel {
     settleCount()
   }
 
-  onSelectedHabitChanged: snapCount()
-  onSelectedSourceChanged: snapCount()
+  onSelectedHabitChanged: {
+    snapCount()
+    Qt.callLater(function () { if (chipFlick) chipFlick.ensureSelectedVisible() })
+  }
+  onSelectedSourceChanged: {
+    snapCount()
+    Qt.callLater(function () { if (chipFlick) chipFlick.ensureSelectedVisible() })
+  }
   onSelectedYearChanged: snapCount()
 
   // The full roll. Leg 1 takes the old value out in the direction of travel,
@@ -1762,125 +1768,232 @@ Panel {
 
         // ---- Chip row (DESIGN §6.2) ------------------------------------
         Item {
+          id: chipBar
           width: parent.width
           height: tokens.chipHeight
 
-          Row {
-            id: chipList
+          Flickable {
+            id: chipFlick
+            objectName: "chipFlick"
             anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            height: tokens.chipHeight
-            spacing: Style.space(8)
+            anchors.right: root.adding
+              ? (addErrorLabel.visible ? addErrorLabel.left : chipNameField.left)
+              : parent.right
+            anchors.rightMargin: root.adding ? Style.space(8) : 0
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            clip: true
+            contentWidth: chipList.implicitWidth
+            contentHeight: height
+            flickableDirection: Flickable.HorizontalFlick
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentWidth > width
 
-            Repeater {
-              model: root.habits
-              delegate: Row {
-                id: chipSlot
-                required property var modelData
-                required property int index
-                spacing: Style.space(8)
+            readonly property real maxContentX: Math.max(0, contentWidth - width)
 
-                // A 1px rule between source groups, so a mixed row reads as two
-                // lists rather than one. Only when there is more than one source.
-                Rectangle {
-                  anchors.verticalCenter: parent.verticalCenter
-                  visible: root.sourceCount > 1 && chipSlot.index > 0
-                    && root.habits[chipSlot.index - 1].source !== chipSlot.modelData.source
-                  width: visible ? 1 : 0
-                  height: Style.space(16)
-                  color: tokens.border
-                }
-
-              Rectangle {
-                id: chip
-                readonly property var modelData: chipSlot.modelData
-
-                readonly property bool isSelected: modelData.name === root.selectedHabit
-                  && modelData.source === root.selectedSource
-                // The chip a pending "delete this?" is about. The question is
-                // in the header, but the thing that would disappear is here,
-                // and it says so rather than making you match the two up.
-                readonly property bool doomed: root.confirmingDelete
-                  && modelData.name === root.deleteTargetHabit
-                  && modelData.source === root.deleteTargetSource
-
-                width: chipRow.implicitWidth + Style.space(20)
-                height: tokens.chipHeight
-                radius: tokens.controlRadius
-                // Selected wins over hover: hovering the selected chip must not
-                // change its fill.
-                color: doomed ? tokens.alpha(Color.urgent, 0.14)
-                     : (isSelected ? tokens.accentSubtle
-                     : (chipMouse.pressed ? tokens.surfacePress
-                     : (chipMouse.containsMouse ? tokens.surfaceHover : tokens.surface)))
-                border.width: 1
-                border.color: doomed ? Color.urgent
-                            : (isSelected ? tokens.accent : tokens.border)
-
-                Behavior on color {
-                  ColorAnimation { duration: tokens.quick; easing.type: Easing.OutQuad }
-                }
-
-                Row {
-                  id: chipRow
-                  anchors.centerIn: parent
-                  spacing: Style.space(7)
-
-                  // The status dot is why there is no "All" chip: it gives the
-                  // all-habits glance without inventing an aggregate number.
-                  Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Style.space(6)
-                    height: Style.space(6)
-                    radius: Style.space(2)
-                    color: tokens.levelColor(chip.modelData.level)
-                    border.width: chip.modelData.level === 0 ? 1 : 0
-                    border.color: tokens.cellStroke
-                  }
-
-                  Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    // The label, not the name: a GitHub source's chip says
-                    // "@blizl" while its tooltip still says "contributions".
-                    text: chip.modelData.label
-                    color: chip.doomed ? Color.urgent
-                         : (chip.isSelected ? tokens.textPrimary : tokens.textSecondary)
-                    font.family: tokens.fontFamily
-                    font.pixelSize: tokens.fontBody
-                    font.bold: chip.isSelected
-                  }
-                }
-
-                MouseArea {
-                  id: chipMouse
-                  anchors.fill: parent
-                  hoverEnabled: true
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: root.selectHabit(chip.modelData)
-                }
-              }
+            Behavior on contentX {
+              enabled: !chipFlick.dragging && !chipFlick.flicking
+              NumberAnimation {
+                duration: typeof Style.duration === "function"
+                  ? Style.duration(tokens.meterSlide) : tokens.meterSlide
+                easing.type: Easing.OutCubic
               }
             }
 
-            // Everything past the eighth chip collapses here. Nothing becomes
-            // unreachable: [ ] cycles every chip and 1-9 still select directly.
-            Rectangle {
-              visible: root.hiddenChips > 0
-              width: overflowLabel.implicitWidth + Style.space(20)
-              height: tokens.chipHeight
-              radius: tokens.controlRadius
-              color: tokens.surface
-              border.width: 1
-              border.color: tokens.border
+            function clampContentX(value) {
+              return Math.max(0, Math.min(maxContentX, value))
+            }
 
-              Text {
-                id: overflowLabel
-                anchors.centerIn: parent
-                text: "+" + root.hiddenChips
-                color: tokens.textMuted
-                font.family: tokens.fontFamily
-                font.pixelSize: tokens.fontBody
+            function scrollBy(delta) {
+              if (maxContentX <= 0) return
+              contentX = clampContentX(contentX + delta)
+            }
+
+            function ensureSelectedVisible() {
+              if (maxContentX <= 0) {
+                if (contentX !== 0) contentX = 0
+                return
               }
+              var idx = root.habitIndex(root.selectedHabit, root.selectedSource)
+              if (idx < 0 || idx >= chipRepeater.count) return
+              var item = chipRepeater.itemAt(idx)
+              if (!item) return
+              var pad = Style.space(16)
+              var leftEdge = item.x
+              var rightEdge = item.x + item.width
+              if (leftEdge - pad < contentX) {
+                contentX = clampContentX(leftEdge - pad)
+              } else if (rightEdge + pad > contentX + width) {
+                contentX = clampContentX(rightEdge + pad - width)
+              }
+            }
+
+            onWidthChanged: {
+              if (contentX > maxContentX) contentX = maxContentX
+              Qt.callLater(ensureSelectedVisible)
+            }
+            onContentWidthChanged: {
+              if (contentX > maxContentX) contentX = maxContentX
+              Qt.callLater(ensureSelectedVisible)
+            }
+
+            WheelHandler {
+              acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+              onWheel: function (event) {
+                if (chipFlick.maxContentX <= 0) {
+                  event.accepted = false
+                  return
+                }
+                var delta = 0
+                if (event.pixelDelta.x !== 0) delta = -event.pixelDelta.x
+                else if (event.angleDelta.x !== 0) delta = -(event.angleDelta.x / 120) * Style.space(64)
+                else if (event.angleDelta.y !== 0) delta = -(event.angleDelta.y / 120) * Style.space(64)
+                if (delta !== 0) {
+                  chipFlick.scrollBy(delta)
+                  event.accepted = true
+                }
+              }
+            }
+
+            Row {
+              id: chipList
+              height: tokens.chipHeight
+              spacing: Style.space(8)
+
+              Repeater {
+                id: chipRepeater
+                model: root.habits
+                delegate: Row {
+                  id: chipSlot
+                  required property var modelData
+                  required property int index
+                  spacing: Style.space(8)
+
+                  // A 1px rule between source groups, so a mixed row reads as two
+                  // lists rather than one. Only when there is more than one source.
+                  Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.sourceCount > 1 && chipSlot.index > 0
+                      && root.habits[chipSlot.index - 1].source !== chipSlot.modelData.source
+                    width: visible ? 1 : 0
+                    height: Style.space(16)
+                    color: tokens.border
+                  }
+
+                  Rectangle {
+                    id: chip
+                    readonly property var modelData: chipSlot.modelData
+
+                    readonly property bool isSelected: modelData.name === root.selectedHabit
+                      && modelData.source === root.selectedSource
+                    // The chip a pending "delete this?" is about. The question is
+                    // in the header, but the thing that would disappear is here,
+                    // and it says so rather than making you match the two up.
+                    readonly property bool doomed: root.confirmingDelete
+                      && modelData.name === root.deleteTargetHabit
+                      && modelData.source === root.deleteTargetSource
+
+                    width: chipRow.implicitWidth + Style.space(20)
+                    height: tokens.chipHeight
+                    radius: tokens.controlRadius
+                    // Selected wins over hover: hovering the selected chip must not
+                    // change its fill.
+                    color: doomed ? tokens.alpha(Color.urgent, 0.14)
+                         : (isSelected ? tokens.accentSubtle
+                         : (chipMouse.pressed ? tokens.surfacePress
+                         : (chipMouse.containsMouse ? tokens.surfaceHover : tokens.surface)))
+                    border.width: 1
+                    border.color: doomed ? Color.urgent
+                                : (isSelected ? tokens.accent : tokens.border)
+
+                    Behavior on color {
+                      ColorAnimation { duration: tokens.quick; easing.type: Easing.OutQuad }
+                    }
+
+                    Row {
+                      id: chipRow
+                      anchors.centerIn: parent
+                      spacing: Style.space(7)
+
+                      // The status dot is why there is no "All" chip: it gives the
+                      // all-habits glance without inventing an aggregate number.
+                      Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Style.space(6)
+                        height: Style.space(6)
+                        radius: Style.space(2)
+                        color: tokens.levelColor(chip.modelData.level)
+                        border.width: chip.modelData.level === 0 ? 1 : 0
+                        border.color: tokens.cellStroke
+                      }
+
+                      Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        // The label, not the name: a GitHub source's chip says
+                        // "@blizl" while its tooltip still says "contributions".
+                        text: chip.modelData.label
+                        color: chip.doomed ? Color.urgent
+                             : (chip.isSelected ? tokens.textPrimary : tokens.textSecondary)
+                        font.family: tokens.fontFamily
+                        font.pixelSize: tokens.fontBody
+                        font.bold: chip.isSelected
+                      }
+                    }
+
+                    MouseArea {
+                      id: chipMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.selectHabit(chip.modelData)
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          // Subtle edge fades tell the user when more habits sit off-screen.
+          Rectangle {
+            anchors.left: chipFlick.left
+            anchors.top: chipFlick.top
+            anchors.bottom: chipFlick.bottom
+            width: Style.space(22)
+            visible: opacity > 0
+            opacity: chipFlick.contentX > 1 ? 1 : 0
+            Behavior on opacity {
+              NumberAnimation {
+                duration: typeof Style.duration === "function"
+                  ? Style.duration(tokens.quick) : tokens.quick
+                easing.type: Easing.OutQuad
+              }
+            }
+            gradient: Gradient {
+              orientation: Gradient.Horizontal
+              GradientStop { position: 0.0; color: tokens.panelBg }
+              GradientStop { position: 1.0; color: tokens.alpha(tokens.panelBg, 0) }
+            }
+          }
+
+          Rectangle {
+            anchors.right: chipFlick.right
+            anchors.top: chipFlick.top
+            anchors.bottom: chipFlick.bottom
+            width: Style.space(22)
+            visible: opacity > 0
+            opacity: chipFlick.contentX < chipFlick.maxContentX - 1 ? 1 : 0
+            Behavior on opacity {
+              NumberAnimation {
+                duration: typeof Style.duration === "function"
+                  ? Style.duration(tokens.quick) : tokens.quick
+                easing.type: Easing.OutQuad
+              }
+            }
+            gradient: Gradient {
+              orientation: Gradient.Horizontal
+              GradientStop { position: 0.0; color: tokens.alpha(tokens.panelBg, 0) }
+              GradientStop { position: 1.0; color: tokens.panelBg }
             }
           }
 
@@ -1888,10 +2001,12 @@ Panel {
           // error state: that state replaces the whole panel, and the fix for
           // "already defined" is one character away in the field beside it.
           Text {
+            id: addErrorLabel
             anchors.right: chipNameField.left
             anchors.rightMargin: Style.space(8)
             anchors.verticalCenter: parent.verticalCenter
             visible: root.adding && root.addErrorText !== ""
+            textFormat: Text.PlainText
             text: root.addErrorText
             color: Color.urgent
             font.family: tokens.fontFamily
@@ -1906,10 +2021,7 @@ Panel {
             anchors.verticalCenter: parent.verticalCenter
             visible: root.adding
             paletteName: root.paletteName
-            // Never drawn over the chips it is about to join.
-            width: Math.max(Style.space(96),
-                            Math.min(Style.space(170),
-                                     parent.width - chipList.implicitWidth - Style.space(12)))
+            width: Style.space(170)
 
             onAccepted: function (name) { root.commitAdd(name) }
             onCancelled: root.cancelAdd()
@@ -1987,9 +2099,11 @@ Panel {
           height: Style.space(16)
 
           Text {
+            id: footerStats
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
             visible: root.selected && root.selected.total > 0
+            textFormat: Text.PlainText
             text: root.statsLine(root.selected)
             color: tokens.textSecondary
             font.family: tokens.fontFamily
@@ -1997,9 +2111,11 @@ Panel {
           }
 
           Text {
+            id: footerEmpty
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
             visible: root.selected !== null && root.selected.total === 0
+            textFormat: Text.PlainText
             text: "No entries yet — press +1 to start."
             color: tokens.textMuted
             font.family: tokens.fontFamily
@@ -2007,8 +2123,15 @@ Panel {
           }
 
           Text {
-            anchors.horizontalCenter: parent.horizontalCenter
+            id: footerKeys
+            anchors.left: footerStats.visible ? footerStats.right : footerEmpty.right
+            anchors.leftMargin: Style.space(10)
+            anchors.right: footerLegend.left
+            anchors.rightMargin: Style.space(10)
             anchors.verticalCenter: parent.verticalCenter
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
             text: {
               // While a field is open, or the question is up, the only keys
               // that matter are the two that answer them.
@@ -2047,6 +2170,7 @@ Panel {
           // The legend is not optional: it is the only thing that says what
           // the colours mean without hovering.
           Row {
+            id: footerLegend
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             spacing: Style.space(5)

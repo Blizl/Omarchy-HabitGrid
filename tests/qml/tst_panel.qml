@@ -854,4 +854,61 @@ TestCase {
     compare(tokens.themeBackground, Qt.color("#101315"))
     Quickshell.environment = ({})
   }
+
+  // ---- Scrollable chip strip ----------------------------------------------
+
+  function chipFlick() { return named("chipFlick") }
+
+  function test_many_habits_scroll_inside_clipped_strip_and_follow_selection() {
+    FakeCli.names = [
+      "exercise", "hair care", "gaming", "personal coding",
+      "wife night", "read books", "manga", "Sleep before 11pm",
+      "hydration", "meditation"
+    ]
+    FakeCli.counts = ({})
+    FakeCli.goals = ({})
+    for (var i = 0; i < FakeCli.names.length; i++) {
+      FakeCli.counts[FakeCli.names[i]] = 0
+      FakeCli.goals[FakeCli.names[i]] = 0
+    }
+    openPanel()
+
+    var flick = chipFlick()
+    verify(flick !== null, "chipFlick exists")
+    compare(flick.clip, true, "chipFlick clips overflowing chips")
+    compare(suite.panel.habits.length, FakeCli.names.length,
+            "every habit is rendered in the scrollable strip")
+    tryVerify(function () { return flick.contentWidth > flick.width }, 2000,
+              "many habits overflow into scrollable contentWidth")
+    compare(flick.interactive, true, "horizontal drag/flick is enabled when overflowing")
+
+    // Selecting the last habit auto-scrolls it into view.
+    suite.panel.selectHabit(suite.panel.allHabits[FakeCli.names.length - 1])
+    tryVerify(function () { return flick.contentX > 0 }, 2000,
+              "selecting an off-screen habit scrolled the strip right")
+    tryVerify(function () {
+      return flick.contentX >= flick.maxContentX - 24
+    }, 2000, "the last chip is scrolled into view")
+
+    // Selecting the first habit scrolls back to the start.
+    suite.panel.selectHabit(suite.panel.allHabits[0])
+    tryVerify(function () { return flick.contentX <= 1 }, 2000,
+              "selecting the first habit scrolled back to the left edge")
+
+    // scrollBy clamps cleanly within [0, maxContentX].
+    flick.scrollBy(99999)
+    tryVerify(function () {
+      return Math.abs(flick.contentX - flick.maxContentX) < 1
+    }, 2000, "scrollBy clamps at maxContentX")
+    flick.scrollBy(-99999)
+    tryVerify(function () { return flick.contentX <= 1 }, 2000,
+              "scrollBy clamps at 0")
+
+    // Opening the add field narrows chipFlick so chips never collide with the input.
+    var fullWidth = flick.width
+    suite.panel.beginAdd()
+    tryVerify(function () { return flick.width < fullWidth - 100 }, 2000,
+              "adding a habit shrinks the chip viewport to make room for the input")
+    suite.panel.cancelAdd()
+  }
 }
