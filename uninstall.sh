@@ -10,7 +10,7 @@
 
 set -euo pipefail
 
-PLUGIN_ID="vliang.habitgrid"
+PLUGIN_ID="io.github.blizl.habitgrid"
 SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
 keybinding_only=false

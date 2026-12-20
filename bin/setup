@@ -4,7 +4,7 @@
 # not do.
 #
 #   omarchy plugin add https://github.com/Blizl/Omarchy-HabitGrid --enable
-#   ~/.config/omarchy/plugins/vliang.habitgrid/bin/setup
+#   ~/.config/omarchy/plugins/io.github.blizl.habitgrid/bin/setup
 #
 # `omarchy plugin add` copies the plugin in and `--enable` puts it on the bar,
 # but it deliberately never runs plugin code, so two things are still ours to
@@ -25,7 +25,7 @@
 
 set -euo pipefail
 
-PLUGIN_ID="vliang.habitgrid"
+PLUGIN_ID="io.github.blizl.habitgrid"
 PLUGIN_DIR="$(cd -- "$(dirname -- "$(dirname -- "${BASH_SOURCE[0]}")")" && pwd -P)"
 
 skip_keybindings=false
@@ -122,7 +122,7 @@ cat <<EOF
 
 HabitGrid is set up. If it is not on the bar yet:
 
-  omarchy plugin enable $PLUGIN_ID center
+  omarchy plugin enable $PLUGIN_ID centerEnd
 
 The shell reloads plugins by itself when files under
 ~/.config/omarchy/plugins/ change; force it with:

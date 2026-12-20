@@ -3,6 +3,7 @@ import QtTest
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 
 // The panel's half of "pulse & roll": the optimistic count, the write queue,
 // the burst gate, the refusal, and what the gesture does around the panel's
@@ -805,9 +806,9 @@ TestCase {
     suite.panel.incrementSelected()
     settle()
 
-    Color.foreground = "#FF0000"
+    Commons.Color.foreground = "#FF0000"
     arrivesRed("the count followed the theme")
-    Color.foreground = "#CACCCC"
+    Commons.Color.foreground = "#CACCCC"
   }
 
   function test_the_colour_binding_survives_a_refusal() {
@@ -815,9 +816,9 @@ TestCase {
     suite.panel.decrementSelected() // refused at zero
     settle()
 
-    Color.foreground = "#FF0000"
+    Commons.Color.foreground = "#FF0000"
     arrivesRed("the count followed the theme after a refusal")
-    Color.foreground = "#CACCCC"
+    Commons.Color.foreground = "#CACCCC"
   }
 
   // ---- The theme crossfade ------------------------------------------------
@@ -845,12 +846,12 @@ TestCase {
       Qt.createComponent(Qt.resolvedUrl("DesignTokens.qml")), suite)
     Quickshell.environment = { "HABITGRID_THEME_TRANSITION": "none" }
 
-    Color.background = "#FFFFFF"
+    Commons.Color.background = "#FFFFFF"
     compare(tokens.themeBackground, Qt.color("#FFFFFF"),
             "the surface colour followed the theme")
     verify(!tokens.dark, "a white background is read as a light theme")
 
-    Color.background = "#101315"
+    Commons.Color.background = "#101315"
     compare(tokens.themeBackground, Qt.color("#101315"))
     Quickshell.environment = ({})
   }

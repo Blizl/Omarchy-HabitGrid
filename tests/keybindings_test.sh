@@ -45,7 +45,7 @@ keybindings_installed || fail "the block should be installed"
 pass "install writes the managed block"
 
 contents="$(cat "$HABITGRID_BINDINGS_FILE")"
-assert_contains "$contents" 'o.bind("SUPER + SHIFT + H", "HabitGrid", "omarchy-shell shell toggle vliang.habitgrid")'
+assert_contains "$contents" 'o.bind("SUPER + SHIFT + H", "HabitGrid", "omarchy-shell shell toggle io.github.blizl.habitgrid")'
 pass "the binding calls the shell's own toggle route"
 
 assert_not_contains "$contents" "hl.unbind" "nothing was displaced, so nothing is unbound"
@@ -107,7 +107,7 @@ pass "no Hyprland config directory means no file is created"
 # --------------------------------------------------------------------------
 # install.sh drives all of the above
 # --------------------------------------------------------------------------
-export HABITGRID_PLUGIN_DIR="$WORK_DIR/plugins/vliang.habitgrid"
+export HABITGRID_PLUGIN_DIR="$WORK_DIR/plugins/io.github.blizl.habitgrid"
 export HABITGRID_CONFIG_DIR="$WORK_DIR/config/habitgrid"
 printf '%s\n' "$ORIGINAL" >"$HABITGRID_BINDINGS_FILE"
 

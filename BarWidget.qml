@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // Bar entry for HabitGrid: one calendar icon that opens the contribution
@@ -8,7 +9,7 @@ import qs.Ui
 // the open/close contract the bar routes summon/hide/toggle through.
 BarWidget {
   id: root
-  moduleName: "vliang.habitgrid"
+  moduleName: "io.github.blizl.habitgrid"
 
   readonly property var panel: panelLoader.item
 
@@ -50,8 +51,8 @@ BarWidget {
     if (panelLoader.item) panelLoader.item.closeForPopoutSwitch()
   }
 
-  implicitWidth: button.implicitWidth
-  implicitHeight: button.implicitHeight
+  implicitWidth: root.vertical ? root.barSize : button.implicitWidth
+  implicitHeight: root.vertical ? button.implicitHeight : root.barSize
 
   onBarChanged: injectPanel()
   onSettingsChanged: injectPanel()
@@ -68,7 +69,7 @@ BarWidget {
   }
 
   IpcHandler {
-    target: "vliang.habitgrid"
+    target: "io.github.blizl.habitgrid"
 
     function open(): void { root.open() }
     function close(): void { root.close() }
@@ -87,8 +88,8 @@ BarWidget {
     useActiveColor: false
     // Lit when every habit has been logged today, dim while any are pending.
     foreground: root.panel && root.panel.allLoggedToday
-      ? Color.accent
-      : (root.bar ? root.bar.barForeground : Color.foreground)
+      ? Commons.Color.accent
+      : (root.bar ? root.bar.barForeground : Commons.Color.foreground)
     tooltipText: root.panel ? root.panel.summaryText : "Habits"
 
     // Middle click re-reads the habit file without opening anything -- the

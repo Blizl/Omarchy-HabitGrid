@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "id": "vliang.habitgrid",
+  "id": "io.github.blizl.habitgrid",
   "name": "HabitGrid",
   "version": "0.3.1",
   "author": "Blizl Labs LLC",
@@ -15,7 +15,7 @@
     "description": "Contribution graph for each habit, with one-click +1 for today",
     "category": "Productivity",
     "allowMultiple": false,
-    "defaultSection": "center"
+    "defaultSection": "centerEnd"
   },
   "metadata": {
     "category": "Productivity",

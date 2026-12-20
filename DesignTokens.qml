@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import qs.Commons
+import qs.Commons as Commons
 
 // Every colour and measurement in the panel, in one place.
 //
@@ -27,16 +28,16 @@ QtObject {
   // can't run here, because this panel lives inside the shell's popup card
   // whose background is drawn outside anything the plugin can capture. A
   // crossfade needs nothing but these Behaviors and looks the same everywhere.
-  property color themeBackground: Color.background
-  property color themeForeground: Color.foreground
-  property color themeAccent: Color.accent
-  property color themeTooltipBg: Color.tooltip.background
-  property color themeTooltipBorder: Color.tooltip.border
-  property color themeTooltipText: Color.tooltip.text
-  // The shell paints the card with Color.popups.background and flips it
+  property color themeBackground: Commons.Color.background
+  property color themeForeground: Commons.Color.foreground
+  property color themeAccent: Commons.Color.accent
+  property color themeTooltipBg: Commons.Color.tooltip.background
+  property color themeTooltipBorder: Commons.Color.tooltip.border
+  property color themeTooltipText: Commons.Color.tooltip.text
+  // The shell paints the card with Commons.Color.popups.background and flips it
   // instantly; the panel paints its own copy behind the content (see panelBg)
   // so the background crossfades in step with everything else.
-  property color themePopupBg: Color.popups.background
+  property color themePopupBg: Commons.Color.popups.background
 
   /// Theme-crossfade duration (ms); 0 switches instantly. Override with
   /// $HABITGRID_THEME_TRANSITION=none to turn the crossfade off.
@@ -52,9 +53,9 @@ QtObject {
 
   // The shell palette flattened to one string, so the handler below fires once
   // per real change and skips redundant repaints with identical colours.
-  readonly property string paletteKey: "" + Color.background + Color.foreground
-    + Color.accent + Color.popups.background
-    + Color.tooltip.background + Color.tooltip.border + Color.tooltip.text
+  readonly property string paletteKey: "" + Commons.Color.background + Commons.Color.foreground
+    + Commons.Color.accent + Commons.Color.popups.background
+    + Commons.Color.tooltip.background + Commons.Color.tooltip.border + Commons.Color.tooltip.text
   property bool _seeded: false
 
   // The colours above start bound to the shell; the first _apply() replaces
@@ -64,13 +65,13 @@ QtObject {
   onPaletteKeyChanged: if (_seeded) _apply()
 
   function _apply() {
-    themeBackground = Color.background
-    themeForeground = Color.foreground
-    themeAccent = Color.accent
-    themeTooltipBg = Color.tooltip.background
-    themeTooltipBorder = Color.tooltip.border
-    themeTooltipText = Color.tooltip.text
-    themePopupBg = Color.popups.background
+    themeBackground = Commons.Color.background
+    themeForeground = Commons.Color.foreground
+    themeAccent = Commons.Color.accent
+    themeTooltipBg = Commons.Color.tooltip.background
+    themeTooltipBorder = Commons.Color.tooltip.border
+    themeTooltipText = Commons.Color.tooltip.text
+    themePopupBg = Commons.Color.popups.background
   }
 
   readonly property bool dark: themeBackground.hslLightness < 0.5

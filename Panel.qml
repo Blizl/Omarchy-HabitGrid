@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // The HabitGrid panel: a chip per habit, a GitHub-style contribution graph for
@@ -13,8 +14,8 @@ import qs.Ui
 // and never computes a streak -- swapping the backend swaps none of this code.
 Panel {
   id: root
-  moduleName: "vliang.habitgrid"
-  ipcTarget: "vliang.habitgrid"
+  moduleName: "io.github.blizl.habitgrid"
+  ipcTarget: "io.github.blizl.habitgrid"
   manageIpc: false // the BarWidget owns the IpcHandler
 
   property var anchorItem: null
@@ -1490,7 +1491,7 @@ Panel {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: root.editTitleError !== ""
                 text: root.editTitleError
-                color: Color.urgent
+                color: Commons.Color.urgent
                 font.family: tokens.fontFamily
                 font.pixelSize: tokens.fontStats
               }
@@ -1508,7 +1509,7 @@ Panel {
                 visible: root.confirmingDelete
                 anchors.verticalCenter: parent.verticalCenter
                 text: "Delete " + root.deleteTargetHabit + "?"
-                color: Color.urgent
+                color: Commons.Color.urgent
                 font.family: tokens.fontFamily
                 font.pixelSize: tokens.fontBody
                 font.bold: true
@@ -1531,7 +1532,7 @@ Panel {
                 visible: !root.confirmingDelete && root.deleteErrorText !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.deleteErrorText
-                color: Color.urgent
+                color: Commons.Color.urgent
                 font.family: tokens.fontFamily
                 font.pixelSize: tokens.fontBody
               }
@@ -1606,7 +1607,7 @@ Panel {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: root.editing && root.editGoalError !== ""
                 text: root.editGoalError
-                color: Color.urgent
+                color: Commons.Color.urgent
                 font.family: tokens.fontFamily
                 font.pixelSize: tokens.fontStats
               }
@@ -1898,12 +1899,12 @@ Panel {
                     radius: tokens.controlRadius
                     // Selected wins over hover: hovering the selected chip must not
                     // change its fill.
-                    color: doomed ? tokens.alpha(Color.urgent, 0.14)
+                    color: doomed ? tokens.alpha(Commons.Color.urgent, 0.14)
                          : (isSelected ? tokens.accentSubtle
                          : (chipMouse.pressed ? tokens.surfacePress
                          : (chipMouse.containsMouse ? tokens.surfaceHover : tokens.surface)))
                     border.width: 1
-                    border.color: doomed ? Color.urgent
+                    border.color: doomed ? Commons.Color.urgent
                                 : (isSelected ? tokens.accent : tokens.border)
 
                     Behavior on color {
@@ -1933,7 +1934,7 @@ Panel {
                         // The label, not the name: a GitHub source's chip says
                         // "@blizl" while its tooltip still says "contributions".
                         text: chip.modelData.label
-                        color: chip.doomed ? Color.urgent
+                        color: chip.doomed ? Commons.Color.urgent
                              : (chip.isSelected ? tokens.textPrimary : tokens.textSecondary)
                         font.family: tokens.fontFamily
                         font.pixelSize: tokens.fontBody
@@ -2008,7 +2009,7 @@ Panel {
             visible: root.adding && root.addErrorText !== ""
             textFormat: Text.PlainText
             text: root.addErrorText
-            color: Color.urgent
+            color: Commons.Color.urgent
             font.family: tokens.fontFamily
             font.pixelSize: tokens.fontStats
           }
@@ -2162,7 +2163,7 @@ Panel {
               }
               return root.canDelete ? keys + "  ·  d delete" : keys
             }
-            color: root.confirmingDelete ? Color.urgent : tokens.textMuted
+            color: root.confirmingDelete ? Commons.Color.urgent : tokens.textMuted
             font.family: tokens.fontFamily
             font.pixelSize: tokens.fontTiny
           }
@@ -2231,7 +2232,7 @@ Panel {
           text: root.errorText !== "" ? root.errorText
               : (root.canAdd ? "Name one below, or add it under ## Definitions in your habit file."
                              : "Add them under ## Definitions in your habit file.")
-          color: root.errorText !== "" ? Color.urgent : tokens.textSecondary
+          color: root.errorText !== "" ? Commons.Color.urgent : tokens.textSecondary
           font.family: tokens.fontFamily
           font.pixelSize: tokens.fontBody
           wrapMode: Text.Wrap
@@ -2334,7 +2335,7 @@ Panel {
             anchors.verticalCenter: parent.verticalCenter
             visible: root.adding && root.addErrorText !== ""
             text: root.addErrorText
-            color: Color.urgent
+            color: Commons.Color.urgent
             font.family: tokens.fontFamily
             font.pixelSize: tokens.fontStats
           }

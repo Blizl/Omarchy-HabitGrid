@@ -16,7 +16,7 @@
 #                                    take Super+Shift+H even if something owns it
 #
 # Environment overrides (used by the test suite):
-#   HABITGRID_PLUGIN_DIR     where to install   (default ~/.config/omarchy/plugins/vliang.habitgrid)
+#   HABITGRID_PLUGIN_DIR     where to install   (default ~/.config/omarchy/plugins/io.github.blizl.habitgrid)
 #   HABITGRID_CONFIG_DIR     where the config lives (default ~/.config/habitgrid)
 #   HABITGRID_BINDINGS_FILE  the Hyprland bindings file to edit
 #
@@ -26,7 +26,7 @@
 
 set -euo pipefail
 
-PLUGIN_ID="vliang.habitgrid"
+PLUGIN_ID="io.github.blizl.habitgrid"
 SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
 skip_keybindings=false

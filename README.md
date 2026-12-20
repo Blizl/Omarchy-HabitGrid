@@ -45,7 +45,7 @@ be active at once, and writing a third of your own is
 ## Install
 
 ```sh
-omarchy plugin add https://github.com/Blizl/Omarchy-HabitGrid --enable && ~/.config/omarchy/plugins/vliang.habitgrid/bin/setup
+omarchy plugin add https://github.com/Blizl/Omarchy-HabitGrid --enable && ~/.config/omarchy/plugins/io.github.blizl.habitgrid/bin/setup
 ```
 
 `omarchy plugin add` fetches the plugin and `--enable` puts it on the bar.
@@ -60,7 +60,7 @@ place rather than appended a second time.
 | `bin/setup --override-keybindings` | take `Super+Shift+H` even if something else owns it |
 
 **What it touches.** No files outside
-`~/.config/omarchy/plugins/vliang.habitgrid`, `~/.config/habitgrid`,
+`~/.config/omarchy/plugins/io.github.blizl.habitgrid`, `~/.config/habitgrid`,
 `~/.cache/habitgrid`, the habit file you point it at, and — only with your
 consent — `~/.config/hypr/bindings.lua` are modified. Nothing runs in the
 background and nothing phones home.
@@ -71,7 +71,7 @@ background and nothing phones home.
 ```sh
 git clone https://github.com/Blizl/Omarchy-HabitGrid ~/src/habitgrid
 ~/src/habitgrid/install.sh
-omarchy plugin enable vliang.habitgrid center
+omarchy plugin enable io.github.blizl.habitgrid centerEnd
 ```
 
 `install.sh` copies the checkout into the plugins directory, deletes files an
@@ -94,7 +94,7 @@ is full immediately:
 {
   "sources": [
     { "backend": "obsidian-markdown",
-      "file": "~/.config/omarchy/plugins/vliang.habitgrid/demo/Habits-demo.md" }
+      "file": "~/.config/omarchy/plugins/io.github.blizl.habitgrid/demo/Habits-demo.md" }
   ]
 }
 ```

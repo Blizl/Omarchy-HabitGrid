@@ -28,7 +28,7 @@ assert_eq "$(read_manifest schemaVersion)" "1"
 pass "schemaVersion is 1"
 
 plugin_id="$(read_manifest id)"
-assert_eq "$plugin_id" "vliang.habitgrid"
+assert_eq "$plugin_id" "io.github.blizl.habitgrid"
 pass "the manifest declares the expected id"
 
 # The shell only scans <plugins>/<id>/manifest.json, so the *installed*

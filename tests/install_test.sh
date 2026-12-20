@@ -16,7 +16,7 @@ assert_file_exists "$INSTALLER"
 
 setup_work_dir
 
-export HABITGRID_PLUGIN_DIR="$WORK_DIR/plugins/vliang.habitgrid"
+export HABITGRID_PLUGIN_DIR="$WORK_DIR/plugins/io.github.blizl.habitgrid"
 export HABITGRID_CONFIG_DIR="$WORK_DIR/config/habitgrid"
 
 # The keybinding has its own suite; keep this one to files on disk.

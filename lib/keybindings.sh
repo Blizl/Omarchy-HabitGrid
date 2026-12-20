@@ -18,14 +18,14 @@
 
 KEYBIND_KEYS="SUPER + SHIFT + H"
 KEYBIND_DESCRIPTION="HabitGrid"
-KEYBIND_COMMAND="omarchy-shell shell toggle vliang.habitgrid"
+KEYBIND_COMMAND="omarchy-shell shell toggle io.github.blizl.habitgrid"
 
 # SUPER (64) + SHIFT (1), the mask hyprctl reports for this combination.
 KEYBIND_MODMASK=65
 KEYBIND_KEY="h"
 
-KEYBIND_MARK_BEGIN='-- >>> vliang.habitgrid keybinding (managed; removed by uninstall.sh) >>>'
-KEYBIND_MARK_END='-- <<< vliang.habitgrid keybinding <<<'
+KEYBIND_MARK_BEGIN='-- >>> io.github.blizl.habitgrid keybinding (managed; removed by uninstall.sh) >>>'
+KEYBIND_MARK_END='-- <<< io.github.blizl.habitgrid keybinding <<<'
 
 keybindings_file() {
   printf '%s\n' "${HABITGRID_BINDINGS_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/hypr/bindings.lua}"
