@@ -455,6 +455,32 @@ set -e
 pass "an unknown verb exits non-zero"
 
 # --------------------------------------------------------------------------
+# Concurrent HabitGrid processes serialize without losing updates
+# --------------------------------------------------------------------------
+cat >"$habits_file" <<'MARKDOWN'
+# Habits
+
+## Definitions
+
+- water | goal: 8
+
+## Log
+
+### 2026-08-21
+MARKDOWN
+
+pids=()
+for _ in $(seq 1 10); do
+  "$MARKDOWN_BACKEND" increment water >/dev/null &
+  pids+=("$!")
+done
+for pid in "${pids[@]}"; do
+  wait "$pid"
+done
+assert_eq "$("$MARKDOWN_BACKEND" list | json_field habits.0.today)" "10"
+pass "ten concurrent increment processes serialize with zero lost updates"
+
+# --------------------------------------------------------------------------
 # No temporary files are left in the (Syncthing-watched) directory
 # --------------------------------------------------------------------------
 leftovers="$(find "$HOME/vault" -name '.habitgrid-*' -o -name '*.tmp' | wc -l)"

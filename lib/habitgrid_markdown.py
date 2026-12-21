@@ -19,9 +19,14 @@ which keeps the parsing logic trivially unit-testable.
 
 from __future__ import annotations
 
+import contextlib
+import errno
+import fcntl
+import hashlib
 import os
 import re
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 
 DEFAULT_HABITS_FILE = "~/Obsidian/2026_Notes_Sync/Habits.md"
@@ -167,16 +172,115 @@ def expand_path(path: str, home: str | None = None) -> str:
     return os.path.abspath(path)
 
 
+class ConcurrentModificationError(OSError):
+    """The target habit file changed or appeared while an edit was in flight."""
+
+
+@dataclass(frozen=True)
+class FileSnapshot:
+    """Identity and content digest of a habit file at the moment it was read."""
+
+    text: str | None
+    dev: int | None = None
+    ino: int | None = None
+    size: int | None = None
+    mtime_ns: int | None = None
+    sha256: str | None = None
+    mode: int | None = None
+
+    def matches(self, other: FileSnapshot) -> bool:
+        return (
+            self.text is not None
+            and other.text is not None
+            and self.dev == other.dev
+            and self.ino == other.ino
+            and self.size == other.size
+            and self.mtime_ns == other.mtime_ns
+            and self.sha256 == other.sha256
+        )
+
+
+def read_snapshot(path: str) -> FileSnapshot:
+    """Read `path` together with its inode identity, size, mtime and SHA-256."""
+    try:
+        with open(path, "rb") as handle:
+            stat = os.fstat(handle.fileno())
+            raw = handle.read()
+    except FileNotFoundError:
+        return FileSnapshot(text=None)
+
+    return FileSnapshot(
+        text=raw.decode("utf-8"),
+        dev=stat.st_dev,
+        ino=stat.st_ino,
+        size=stat.st_size,
+        mtime_ns=stat.st_mtime_ns,
+        sha256=hashlib.sha256(raw).hexdigest(),
+        mode=stat.st_mode & 0o7777,
+    )
+
+
 def read_text(path: str) -> str | None:
     """File contents, or None when the file does not exist."""
+    return read_snapshot(path).text
+
+
+def _lock_path(path: str) -> str:
+    """Advisory lock path in the user cache dir so the vault stays clean."""
+    cache_home = os.environ.get("XDG_CACHE_HOME") or os.path.join(
+        os.environ.get("HOME") or os.path.expanduser("~"), ".cache"
+    )
+    canonical = os.path.realpath(path)
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return os.path.join(cache_home, "habitgrid", "locks", f"{digest}.lock")
+
+
+@contextlib.contextmanager
+def file_lock(path: str):
+    """Serialize HabitGrid writers targeting the same canonical habit file."""
+    lock_file = _lock_path(path)
+    os.makedirs(os.path.dirname(lock_file), mode=0o700, exist_ok=True)
+    fd = os.open(lock_file, os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        with open(path, encoding="utf-8") as handle:
-            return handle.read()
-    except FileNotFoundError:
-        return None
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
 
 
-def write_atomically(path: str, text: str) -> None:
+def _create_exclusively(path: str, text: str, temp_path: str) -> None:
+    """Publish `temp_path` to `path` only if `path` does not exist yet.
+
+    Uses `os.link` first so creation is both atomic (readers never see a
+    partial write) and exclusive (`EEXIST` if the file appeared concurrently).
+    Falls back to `O_CREAT | O_EXCL` on filesystems that disallow hard links.
+    """
+    try:
+        os.link(temp_path, path)
+    except FileExistsError as error:
+        raise ConcurrentModificationError(
+            f"habit file appeared concurrently: {path}"
+        ) from error
+    except OSError as error:
+        if error.errno not in (errno.EPERM, errno.EOPNOTSUPP, errno.EXDEV, errno.ENOTSUP):
+            raise
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError as exists_error:
+            raise ConcurrentModificationError(
+                f"habit file appeared concurrently: {path}"
+            ) from exists_error
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+    os.unlink(temp_path)
+
+
+def write_atomically(path: str, text: str, expected: FileSnapshot | None = None) -> None:
     """Replace `path` with `text` in one indivisible step.
 
     The habit file lives in a Syncthing-synced folder that other devices and
@@ -185,19 +289,43 @@ def write_atomically(path: str, text: str) -> None:
     original is atomic on POSIX (rename(2) within one filesystem); a
     delete-then-create would expose a window with no file at all, and a temp
     file in /tmp would land on another filesystem where the rename fails.
+
+    When `expected` is provided:
+    - If `expected.text is None`, `path` is created exclusively and never
+      overwrites a file that appeared concurrently.
+    - Otherwise, `path`'s inode identity, size, mtime and SHA-256 digest are
+      revalidated immediately before `os.replace`, raising
+      `ConcurrentModificationError` if an external edit occurred.
     """
     directory = os.path.dirname(path) or "."
     os.makedirs(directory, exist_ok=True)
 
-    mode = _existing_file_mode(path)
+    mode = (
+        expected.mode
+        if expected is not None and expected.mode is not None
+        else _existing_file_mode(path)
+    )
     handle_fd, temp_path = tempfile.mkstemp(dir=directory, prefix=".habitgrid-", suffix=".tmp")
     try:
         with os.fdopen(handle_fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
+
+        if expected is not None and expected.text is None:
+            _create_exclusively(path, text, temp_path)
+            return
+
         if mode is not None:
             os.chmod(temp_path, mode)
+
+        if expected is not None:
+            current = read_snapshot(path)
+            if not expected.matches(current):
+                raise ConcurrentModificationError(
+                    f"habit file changed concurrently: {path}"
+                )
+
         os.replace(temp_path, path)
     except BaseException:
         # Never leave a stray dotfile behind in the user's vault.
@@ -206,6 +334,61 @@ def write_atomically(path: str, text: str) -> None:
         except OSError:
             pass
         raise
+
+
+def ensure_seeded(path: str, today: str) -> str:
+    """Return `path`'s text, exclusively creating SPEC's seed file if absent."""
+    snap = read_snapshot(path)
+    if snap.text is not None:
+        return snap.text
+
+    with file_lock(path):
+        snap = read_snapshot(path)
+        if snap.text is not None:
+            return snap.text
+
+        seeded = seed_text(today)
+        try:
+            write_atomically(path, seeded, expected=snap)
+            return seeded
+        except ConcurrentModificationError:
+            current = read_snapshot(path)
+            if current.text is not None:
+                return current.text
+            raise
+
+
+def mutate_file(
+    path: str,
+    today: str,
+    transform: Callable[[str], str],
+    *,
+    max_retries: int = 3,
+) -> str:
+    """Run a serialized, conflict-checked read-modify-write against `path`.
+
+    HabitGrid writers are serialized via `file_lock`. Before replacing `path`,
+    its identity and contents are revalidated; if an external editor or sync
+    changed the file in the meantime, the file is reloaded and `transform` is
+    reapplied up to `max_retries` times before raising
+    `ConcurrentModificationError`.
+    """
+    with file_lock(path):
+        for _ in range(max(1, max_retries)):
+            snap = read_snapshot(path)
+            base_text = seed_text(today) if snap.text is None else snap.text
+            updated = transform(base_text)
+            if snap.text is not None and updated == snap.text:
+                return updated
+            try:
+                write_atomically(path, updated, expected=snap)
+                return updated
+            except ConcurrentModificationError:
+                continue
+
+        raise ConcurrentModificationError(
+            f"conflict: {path} was modified concurrently; retry the change"
+        )
 
 
 def _existing_file_mode(path: str) -> int | None:

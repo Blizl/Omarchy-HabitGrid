@@ -1035,6 +1035,95 @@ class AtomicWriteTest(unittest.TestCase):
     def test_read_text_of_a_missing_file_is_none(self):
         self.assertIsNone(markdown.read_text(os.path.join(self.directory, "nope.md")))
 
+    def test_exclusive_create_refuses_file_that_appeared_concurrently(self):
+        expected_absent = markdown.read_snapshot(self.path)
+        self.assertIsNone(expected_absent.text)
+        markdown.write_atomically(self.path, "external note\n")
+
+        with self.assertRaises(markdown.ConcurrentModificationError):
+            markdown.write_atomically(self.path, "seed\n", expected=expected_absent)
+
+        self.assertEqual("external note\n", markdown.read_text(self.path))
+        self.assertEqual(["Habits.md"], os.listdir(self.directory))
+
+    def test_revalidation_rejects_concurrent_content_change(self):
+        markdown.write_atomically(self.path, SPEC_EXAMPLE)
+        stale_snapshot = markdown.read_snapshot(self.path)
+
+        # Simulate Obsidian saving a note into the same file before we write.
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write(SPEC_EXAMPLE + "\n<!-- obsidian edit -->\n")
+
+        with self.assertRaises(markdown.ConcurrentModificationError):
+            markdown.write_atomically(self.path, "stale overwrite\n", expected=stale_snapshot)
+
+        self.assertIn("<!-- obsidian edit -->", markdown.read_text(self.path))
+        self.assertEqual(["Habits.md"], os.listdir(self.directory))
+
+    def test_revalidation_rejects_concurrent_inode_replacement(self):
+        markdown.write_atomically(self.path, SPEC_EXAMPLE)
+        stale_snapshot = markdown.read_snapshot(self.path)
+
+        # Even an identical-content atomic replace changes the file's inode.
+        markdown.write_atomically(self.path, SPEC_EXAMPLE)
+
+        with self.assertRaises(markdown.ConcurrentModificationError):
+            markdown.write_atomically(self.path, "new\n", expected=stale_snapshot)
+
+        self.assertEqual(SPEC_EXAMPLE, markdown.read_text(self.path))
+        self.assertEqual(["Habits.md"], os.listdir(self.directory))
+
+    def test_mutate_file_reloads_and_reapplies_after_external_change(self):
+        markdown.write_atomically(self.path, SPEC_EXAMPLE)
+        injected = {"done": False}
+
+        def transform_with_race(text: str) -> str:
+            if not injected["done"]:
+                injected["done"] = True
+                # Simulate an external save landing after read and before replace.
+                markdown.write_atomically(
+                    self.path, text + "\n<!-- concurrent obsidian note -->\n"
+                )
+            return markdown.increment(text, "water", "2026-08-21")
+
+        result = markdown.mutate_file(self.path, "2026-08-21", transform_with_race)
+        self.assertIn("<!-- concurrent obsidian note -->", result)
+        self.assertIn("- water: 6", result)
+        self.assertEqual(result, markdown.read_text(self.path))
+        self.assertEqual(["Habits.md"], os.listdir(self.directory))
+
+    def test_mutate_file_reports_conflict_when_external_edits_never_stop(self):
+        markdown.write_atomically(self.path, SPEC_EXAMPLE)
+        counter = {"n": 0}
+
+        def always_raced(text: str) -> str:
+            counter["n"] += 1
+            markdown.write_atomically(self.path, f"{SPEC_EXAMPLE}\n<!-- edit {counter['n']} -->\n")
+            return markdown.increment(text, "water", "2026-08-21")
+
+        with self.assertRaises(markdown.ConcurrentModificationError):
+            markdown.mutate_file(self.path, "2026-08-21", always_raced, max_retries=2)
+
+        self.assertIn("<!-- edit 2 -->", markdown.read_text(self.path))
+        self.assertEqual(5, markdown.parse(markdown.read_text(self.path)).count_on("2026-08-21", "water"))
+
+    def test_ensure_seeded_preserves_file_that_appeared_before_exclusive_create(self):
+        original_write = markdown.write_atomically
+
+        def raced_write(path: str, text: str, expected=None):
+            if expected is not None and expected.text is None:
+                original_write(path, "already synced from phone\n")
+            return original_write(path, text, expected=expected)
+
+        markdown.write_atomically = raced_write
+        try:
+            returned = markdown.ensure_seeded(self.path, "2026-08-21")
+        finally:
+            markdown.write_atomically = original_write
+
+        self.assertEqual("already synced from phone\n", returned)
+        self.assertEqual("already synced from phone\n", markdown.read_text(self.path))
+
 
 class ExpandPathTest(unittest.TestCase):
     def test_expands_a_leading_tilde(self):

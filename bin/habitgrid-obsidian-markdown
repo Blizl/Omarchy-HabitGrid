@@ -75,38 +75,39 @@ def main(argv: list[str]) -> int:
     today = _today(args.date)
     history_days = _history_days(args.history_days)
 
-    text = _read_or_seed(path, today)
-
     if args.command == "add":
         name = markdown.validate_name(args.habit)
-        text = _add(path, text, name, args.goal)
+        text = _add(path, today, name, args.goal)
         json.dump(_habit_json(markdown.parse(text), name, today, history_days), sys.stdout)
     elif args.command == "set-goal":
         name = markdown.validate_name(args.habit)
-        text = _set_goal(path, text, name, args.goal)
+        text = _set_goal(path, today, name, args.goal)
         json.dump(_habit_json(markdown.parse(text), name, today, history_days), sys.stdout)
     elif args.command == "rename":
         name = markdown.validate_name(args.habit)
         new_name = markdown.validate_name(args.new_name)
-        text = _rename(path, text, name, new_name)
+        text = _rename(path, today, name, new_name)
         # The habit under the name it now has: the caller asked what it is
         # called, and the answer is what the panel selects afterwards.
         json.dump(_habit_json(markdown.parse(text), new_name, today, history_days), sys.stdout)
     elif args.command == "remove":
         name = markdown.validate_name(args.habit)
-        _remove(path, text, name)
+        _remove(path, today, name)
         # There is no habit object left to print: the answer to "what did you
         # do" is the name that is no longer defined.
         json.dump({"name": name, "removed": True}, sys.stdout)
     elif args.command in ("increment", "decrement"):
-        text = _apply(args.command, path, text, args.habit.strip(), today)
-        habit = _habit_json(markdown.parse(text), args.habit.strip(), today, history_days)
+        target_name = args.habit.strip()
+        text = _apply(args.command, path, today, target_name)
+        parsed = markdown.parse(text)
+        habit = _habit_json(parsed, target_name, today, history_days)
         if habit is None:
             # The habit is not in ## Definitions, but the count is real and was
             # written; report it rather than pretending nothing happened.
-            habit = _undefined_habit_json(markdown.parse(text), args.habit.strip(), today, history_days)
+            habit = _undefined_habit_json(parsed, target_name, today, history_days)
         json.dump(habit, sys.stdout)
     else:
+        text = _read_or_seed(path, today)
         parsed = markdown.parse(text)
         habits = [
             _habit_json(parsed, definition.name, today, history_days, args.year)
@@ -195,40 +196,35 @@ def _int_or_none(raw: str | None) -> int | None:
 
 
 def _read_or_seed(path: str, today: date) -> str:
-    """The file's contents, creating it from SPEC's seed template if missing."""
-    text = markdown.read_text(path)
-    if text is not None:
-        return text
-    text = markdown.seed_text(today.isoformat())
-    markdown.write_atomically(path, text)
-    return text
+    """The file's contents, creating it exclusively from SPEC's seed if missing."""
+    return markdown.ensure_seeded(path, today.isoformat())
 
 
-def _add(path: str, text: str, name: str, goal: str | None = None) -> str:
+def _add(path: str, today: date, name: str, goal: str | None = None) -> str:
     """Define a new habit and write the file back. Returns the new text.
 
     A refused name (empty, containing ':' or '|', already defined) or a refused
     goal (not a positive whole number) raises before anything is written, so a
     rejected add leaves the file untouched.
     """
-    updated = markdown.add_definition(text, name, goal)
-    markdown.write_atomically(path, updated)
-    return updated
+    return markdown.mutate_file(
+        path, today.isoformat(), lambda text: markdown.add_definition(text, name, goal)
+    )
 
 
-def _remove(path: str, text: str, name: str) -> str:
+def _remove(path: str, today: date, name: str) -> str:
     """Drop a habit's definition and write the file back. Returns the new text.
 
     Definition-only: `## Log` keeps every count, so defining the habit again
     later brings its grid back intact. A habit that is not defined raises
     before anything is written.
     """
-    updated = markdown.remove_definition(text, name)
-    markdown.write_atomically(path, updated)
-    return updated
+    return markdown.mutate_file(
+        path, today.isoformat(), lambda text: markdown.remove_definition(text, name)
+    )
 
 
-def _set_goal(path: str, text: str, name: str, goal: str) -> str:
+def _set_goal(path: str, today: date, name: str, goal: str) -> str:
     """Change a habit's goal and write the file back. Returns the new text.
 
     A refused goal, or a habit that is not defined, raises before anything is
@@ -236,13 +232,12 @@ def _set_goal(path: str, text: str, name: str, goal: str) -> str:
     all: the file is in a synced folder, and a no-op rewrite would still cost
     every other device a pull.
     """
-    updated = markdown.set_goal(text, name, goal)
-    if updated != text:
-        markdown.write_atomically(path, updated)
-    return updated
+    return markdown.mutate_file(
+        path, today.isoformat(), lambda text: markdown.set_goal(text, name, goal)
+    )
 
 
-def _rename(path: str, text: str, old: str, new: str) -> str:
+def _rename(path: str, today: date, old: str, new: str) -> str:
     """Rename a habit and write the file back. Returns the new text.
 
     A refused rename -- an empty or forbidden name, a habit that is not
@@ -254,21 +249,17 @@ def _rename(path: str, text: str, old: str, new: str) -> str:
     a synced folder, and a no-op rewrite would still cost every other device a
     pull.
     """
-    updated = markdown.rename_definition(text, old, new)
-    if updated != text:
-        markdown.write_atomically(path, updated)
-    return updated
+    return markdown.mutate_file(
+        path, today.isoformat(), lambda text: markdown.rename_definition(text, old, new)
+    )
 
 
-def _apply(command: str, path: str, text: str, name: str, today: date) -> str:
+def _apply(command: str, path: str, today: date, name: str) -> str:
     """Run one increment/decrement and write the result, if anything changed."""
     markdown.validate_name(name)
-
     change = markdown.increment if command == "increment" else markdown.decrement
-    updated = change(text, name, today.isoformat())
-    if updated != text:
-        markdown.write_atomically(path, updated)
-    return updated
+    day = today.isoformat()
+    return markdown.mutate_file(path, day, lambda text: change(text, name, day))
 
 
 def _habit_json(parsed, name: str, today: date, history_days: int,
