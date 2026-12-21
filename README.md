@@ -382,6 +382,15 @@ A **classic** token needs the `read:user` scope; a fine-grained token needs no
 extra permissions beyond the default read access to your own profile. With a
 token the backend uses GitHub's GraphQL API instead of the public page.
 
+Keep `~/.config/habitgrid/config.json` owner-readable only when storing a token:
+
+```bash
+chmod 600 ~/.config/habitgrid/config.json
+```
+
+`habitgrid config` masks token values in its output, and credentialed requests
+disable HTTP redirects so tokens never leave `https://api.github.com`.
+
 ### Switching back
 
 Delete the GitHub entry from `sources`, or move it after your habits so the

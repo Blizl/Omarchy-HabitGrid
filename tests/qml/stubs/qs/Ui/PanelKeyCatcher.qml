@@ -13,8 +13,11 @@ Item {
   id: root
 
   property bool blocked: false
+  property bool reorderableSideways: false
+  property bool shiftHeld: false
 
   signal moveRequested(int dx, int dy)
+  signal reorderSidewaysRequested(int dx)
   signal activateRequested
   signal returnRequested
   signal closeRequested
@@ -24,7 +27,11 @@ Item {
 
   focus: true
   Keys.priority: Keys.BeforeItem
+  Keys.onReleased: function (event) {
+    if (event.key === Qt.Key_Shift) root.shiftHeld = false
+  }
   Keys.onPressed: function (event) {
+    root.shiftHeld = event.key === Qt.Key_Shift || !!(event.modifiers & Qt.ShiftModifier)
     if (root.blocked) return
 
     if (event.key === Qt.Key_Escape) {
@@ -37,6 +44,18 @@ Item {
                         || event.key === Qt.Key_Backtab ? -1 : 1)
       event.accepted = true
       return
+    }
+    if (root.reorderableSideways && (event.modifiers & Qt.ControlModifier)) {
+      if (event.key === Qt.Key_Right || event.key === Qt.Key_L) {
+        root.reorderSidewaysRequested(1)
+        event.accepted = true
+        return
+      }
+      if (event.key === Qt.Key_Left || event.key === Qt.Key_H) {
+        root.reorderSidewaysRequested(-1)
+        event.accepted = true
+        return
+      }
     }
     if (event.key === Qt.Key_Down || event.text === "j") {
       root.moveRequested(0, 1)

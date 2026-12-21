@@ -455,6 +455,35 @@ set -e
 pass "an unknown verb exits non-zero"
 
 # --------------------------------------------------------------------------
+# move: shift a habit left or right in ## Definitions
+# --------------------------------------------------------------------------
+cat >"$habits_file" <<'MARKDOWN'
+# Habits
+
+## Definitions
+
+- water | goal: 8
+- exercise | goal: 1
+- read | goal: 1
+
+## Log
+
+### 2026-08-21
+MARKDOWN
+
+assert_eq "$("$MARKDOWN_BACKEND" list | json_field canReorder)" "True"
+pass "list advertises that this backend can reorder habits"
+
+"$MARKDOWN_BACKEND" move water right >/dev/null
+assert_eq "$("$MARKDOWN_BACKEND" list | json_field habits.0.name)" "exercise"
+assert_eq "$("$MARKDOWN_BACKEND" list | json_field habits.1.name)" "water"
+pass "move right swaps a habit with its right neighbour"
+
+"$MARKDOWN_BACKEND" move water left >/dev/null
+assert_eq "$("$MARKDOWN_BACKEND" list | json_field habits.0.name)" "water"
+pass "move left swaps a habit back left"
+
+# --------------------------------------------------------------------------
 # Concurrent HabitGrid processes serialize without losing updates
 # --------------------------------------------------------------------------
 cat >"$habits_file" <<'MARKDOWN'

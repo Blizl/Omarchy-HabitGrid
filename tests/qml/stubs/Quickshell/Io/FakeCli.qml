@@ -33,6 +33,7 @@ QtObject {
   // it is given.
   property bool canSetGoal: true
   property bool canRename: true
+  property bool canReorder: true
   // Finished years, for the past-year view. Empty by default: most tests are
   // about today, and the stepper is not drawn without them.
   property var years: []
@@ -56,6 +57,7 @@ QtObject {
     cli.readOnly = false
     cli.canSetGoal = true
     cli.canRename = true
+    cli.canReorder = true
     cli.years = []
     cli.calls = []
     cli.writes = []
@@ -123,6 +125,7 @@ QtObject {
       return { "code": 0, "out": String(next[name]) + "\n", "err": "" }
     }
     if (verb === "rename") return cli.renameAnswer(argv, name)
+    if (verb === "move") return cli.moveAnswer(argv, name)
     return { "code": 1, "out": "", "err": "habitgrid: unknown verb " + verb }
   }
 
@@ -145,6 +148,23 @@ QtObject {
     cli.counts = cli.movedKey(cli.counts, name, wanted)
     cli.goals = cli.movedKey(cli.goals, name, wanted)
     return { "code": 0, "out": wanted + "\n", "err": "" }
+  }
+
+  function moveAnswer(argv, name) {
+    var direction = argv.length > 3 ? argv[3] : ""
+    var idx = cli.names.indexOf(name)
+    if (idx < 0) {
+      return { "code": 1, "out": "", "err": "habitgrid: no source has a habit called " + name }
+    }
+    var target = direction === "left" ? idx - 1 : (direction === "right" ? idx + 1 : -1)
+    if (target >= 0 && target < cli.names.length) {
+      var next = cli.names.slice()
+      var tmp = next[idx]
+      next[idx] = next[target]
+      next[target] = tmp
+      cli.names = next
+    }
+    return { "code": 0, "out": name + "\n", "err": "" }
   }
 
   function movedKey(table, from, to) {
@@ -195,9 +215,11 @@ QtObject {
       "years": cli.years,
       "canSetGoal": cli.canSetGoal,
       "canRename": cli.canRename,
+      "canReorder": cli.canReorder,
       "sources": [{ "index": 0, "backend": "fake", "canAdd": true,
                     "canRemove": true, "canSetGoal": cli.canSetGoal,
                     "canRename": cli.canRename,
+                    "canReorder": cli.canReorder,
                     "canIncrement": !cli.readOnly }],
       "sync": { "pullIntervalSeconds": 30 },
       "habits": habits,
@@ -223,7 +245,8 @@ QtObject {
       "canIncrement": !cli.readOnly,
       "canRemove": true,
       "canSetGoal": cli.canSetGoal,
-      "canRename": cli.canRename
+      "canRename": cli.canRename,
+      "canReorder": cli.canReorder
     }
   }
 

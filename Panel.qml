@@ -186,6 +186,12 @@ Panel {
   // already holding the keyboard.
   readonly property bool canDelete: canLogToday && !adding && !editing
     && !!selected && selected.canRemove === true
+  // Reordering shifts the selected habit within its own source (Shift+Left/Right
+  // or Ctrl+Left/Right/h/l). Like deleting and editing, it asks the selected
+  // chip's source and stays off in past-year or inline-input modes.
+  readonly property bool canReorder: canLogToday && !adding && !editing
+    && !!selected && selected.canReorder === true
+  property var moveQueue: []
   // True only between `d` and the answer to it. Nothing is written until Enter.
   property bool confirmingDelete: false
   property string deleteErrorText: ""
@@ -736,6 +742,49 @@ Panel {
     selectHabit(allHabits[next])
   }
 
+  function moveHabit(delta) {
+    if (!root.canReorder || root.busy || delta === 0) return
+    var idx = habitIndex(root.selectedHabit, root.selectedSource)
+    if (idx < 0) return
+    var targetIdx = idx + (delta > 0 ? 1 : -1)
+    if (targetIdx < 0 || targetIdx >= allHabits.length) return
+    var current = allHabits[idx]
+    var neighbor = allHabits[targetIdx]
+    // Habits only swap within the same owning source.
+    if (!current || !neighbor || current.source !== neighbor.source) return
+
+    root.cancelDelete()
+    root.cancelEdit()
+
+    // Swap optimistically so rapid Shift+Left/Right taps feel instantaneous.
+    var reordered = allHabits.slice()
+    reordered[idx] = neighbor
+    reordered[targetIdx] = current
+    var nextView = {}
+    for (var key in root.view) nextView[key] = root.view[key]
+    nextView.habits = reordered
+    root.view = nextView
+    Qt.callLater(chipFlick.ensureSelectedVisible)
+
+    root.moveQueue = root.moveQueue.concat([{
+      "name": current.name,
+      "source": current.source,
+      "direction": delta > 0 ? "right" : "left"
+    }])
+    root.pumpMoves()
+  }
+
+  function pumpMoves() {
+    if (moveProcess.running || root.moveQueue.length === 0) return
+    var step = root.moveQueue[0]
+    root.moveQueue = root.moveQueue.slice(1)
+    moveProcess.command = [
+      root.cliPath, "move", step.name, step.direction,
+      "--source", String(step.source)
+    ]
+    moveProcess.running = true
+  }
+
   // ---- Adding a habit ----------------------------------------------------
   // The + opens a chip you type into; Enter creates the habit, Escape (or
   // anything else taking the keyboard) backs out. Nothing is written until
@@ -1270,6 +1319,26 @@ Panel {
   }
 
   Process {
+    id: moveProcess
+    running: false
+    command: []
+    stderr: StdioCollector { id: moveErr; waitForEnd: true }
+    onExited: function (exitCode) {
+      if (exitCode !== 0) {
+        // Drop any queued moves behind a failed reorder and resync from truth.
+        root.moveQueue = []
+        root.refresh()
+        return
+      }
+      if (root.moveQueue.length > 0) {
+        root.pumpMoves()
+        return
+      }
+      root.refresh()
+    }
+  }
+
+  Process {
     id: changeProcess
     running: false
     command: []
@@ -1347,16 +1416,24 @@ Panel {
       // the only two keys it is waiting for -- to nothing at all. It guards
       // each action instead, below.
       blocked: root.adding || root.editing
+      reorderableSideways: true
 
       // PanelKeyCatcher already folds hjkl into its arrow signals, so h/l and
-      // the left/right arrows are the same gesture: switch habit. j/k and the
-      // up/down arrows walk the cell cursor, which is what keeps every value
-      // in the graph reachable without a mouse.
+      // the left/right arrows are the same gesture: switch habit. Shift+Left/
+      // Right (and Ctrl+Left/Right/h/l via reorderableSideways) reorder the
+      // selected habit within its source. j/k and up/down walk the cell cursor.
+      onReorderSidewaysRequested: function (dx) {
+        if (root.dismissConfirm()) return
+        if (root.showEmptyState) return
+        if (dx !== 0) root.moveHabit(dx > 0 ? 1 : -1)
+      }
       onMoveRequested: function (dx, dy) {
         if (root.dismissConfirm()) return
         if (root.showEmptyState) return
-        if (dx !== 0) root.moveSelection(dx > 0 ? 1 : -1)
-        else if (dy !== 0) graph.moveCursor(dy > 0 ? 1 : -1)
+        if (dx !== 0) {
+          if (keyCatcher.shiftHeld) root.moveHabit(dx > 0 ? 1 : -1)
+          else root.moveSelection(dx > 0 ? 1 : -1)
+        } else if (dy !== 0) graph.moveCursor(dy > 0 ? 1 : -1)
       }
       onActivateRequested: {
         // Enter has already been dealt with by onReturnRequested; what is left

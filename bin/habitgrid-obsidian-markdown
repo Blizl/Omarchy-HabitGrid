@@ -90,6 +90,10 @@ def main(argv: list[str]) -> int:
         # The habit under the name it now has: the caller asked what it is
         # called, and the answer is what the panel selects afterwards.
         json.dump(_habit_json(markdown.parse(text), new_name, today, history_days), sys.stdout)
+    elif args.command == "move":
+        name = markdown.validate_name(args.habit)
+        text = _move(path, today, name, args.direction)
+        json.dump(_habit_json(markdown.parse(text), name, today, history_days), sys.stdout)
     elif args.command == "remove":
         name = markdown.validate_name(args.habit)
         _remove(path, today, name)
@@ -126,7 +130,7 @@ def main(argv: list[str]) -> int:
         json.dump(
             {"habits": habits, "years": _years_in(parsed),
              "canAdd": True, "canRemove": True, "canSetGoal": True,
-             "canRename": True},
+             "canRename": True, "canReorder": True},
             sys.stdout,
         )
 
@@ -171,6 +175,12 @@ def build_parser() -> argparse.ArgumentParser:
     renaming.add_argument("habit", help="habit name as written under ## Definitions")
     renaming.add_argument("new_name", metavar="new-name",
                           help="the name it should have from now on")
+
+    moving = commands.add_parser(
+        "move", help="shift a habit one slot left or right under ## Definitions")
+    moving.add_argument("habit", help="habit name as written under ## Definitions")
+    moving.add_argument("direction", choices=("left", "right"),
+                        help="direction to shift the habit in the list")
     return parser
 
 
@@ -251,6 +261,13 @@ def _rename(path: str, today: date, old: str, new: str) -> str:
     """
     return markdown.mutate_file(
         path, today.isoformat(), lambda text: markdown.rename_definition(text, old, new)
+    )
+
+
+def _move(path: str, today: date, name: str, direction: str) -> str:
+    """Shift a habit left or right in `## Definitions` and write the file back."""
+    return markdown.mutate_file(
+        path, today.isoformat(), lambda text: markdown.move_definition(text, name, direction)
     )
 
 

@@ -815,6 +815,36 @@ def rename_definition(text: str, old: str, new: str) -> str:
     return _join(lines, parsed.ends_with_newline)
 
 
+def move_definition(text: str, name: str, direction: str) -> str:
+    """Swap `name`'s definition bullet with its left or right neighbour.
+
+    Only the two definition lines trade places, byte for byte, so indentation,
+    goals, prose and log entries stay untouched. Moving past either end of the
+    definition list is a no-op that returns `text` unchanged.
+    """
+    cleaned = validate_name(name)
+    if direction not in ("left", "right"):
+        raise ValueError("direction must be 'left' or 'right'")
+
+    parsed = parse(text)
+    index = next(
+        (i for i, definition in enumerate(parsed.definitions) if definition.name == cleaned),
+        -1,
+    )
+    if index < 0:
+        raise ValueError(f"habit '{cleaned}' is not defined")
+
+    target = index - 1 if direction == "left" else index + 1
+    if target < 0 or target >= len(parsed.definitions):
+        return text
+
+    lines = list(parsed.lines)
+    src_line = parsed.definitions[index].line_index
+    dst_line = parsed.definitions[target].line_index
+    lines[src_line], lines[dst_line] = lines[dst_line], lines[src_line]
+    return _join(lines, parsed.ends_with_newline)
+
+
 def increment(text: str, name: str, day: str) -> str:
     """Return `text` with habit `name` on `day` counted one higher.
 

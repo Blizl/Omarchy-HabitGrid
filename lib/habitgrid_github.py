@@ -165,6 +165,19 @@ def fetch_public(username: str, year: int | None = None, opener=None) -> dict[st
     return parse_contributions_html(_read(request, username, opener))
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP redirects on credentialed requests so Bearer tokens never leave the configured origin."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            req.full_url, code, "refusing redirect on credentialed request", headers, fp
+        )
+
+
+def _credentialed_opener(request, timeout=REQUEST_TIMEOUT_SECONDS):
+    return urllib.request.build_opener(_NoRedirectHandler()).open(request, timeout=timeout)
+
+
 def fetch_with_token(username: str, token: str, year: int | None = None,
                      opener=None) -> dict[str, int]:
     variables = {"login": username}
@@ -182,7 +195,7 @@ def fetch_with_token(username: str, token: str, year: int | None = None,
             "Content-Type": "application/json",
         },
     )
-    return parse_graphql(json.loads(_read(request, username, opener)))
+    return parse_graphql(json.loads(_read(request, username, opener or _credentialed_opener)))
 
 
 def _quote(value: str) -> str:

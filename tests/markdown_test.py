@@ -1134,5 +1134,25 @@ class ExpandPathTest(unittest.TestCase):
         self.assertEqual("/tmp/Habits.md", markdown.expand_path("/tmp/Habits.md", home="/x"))
 
 
+class MoveDefinitionTest(unittest.TestCase):
+    def test_moves_right_and_left_preserving_goals_and_log(self):
+        moved = markdown.move_definition(SPEC_EXAMPLE, "water", "right")
+        self.assertEqual(["exercise", "water", "read"],
+                         [d.name for d in markdown.parse(moved).definitions])
+        self.assertIn("- exercise\n- water | goal: 8\n- read | goal: 1\n", moved)
+        back = markdown.move_definition(moved, "water", "left")
+        self.assertEqual(SPEC_EXAMPLE, back)
+
+    def test_moving_past_either_end_is_a_noop(self):
+        self.assertEqual(SPEC_EXAMPLE, markdown.move_definition(SPEC_EXAMPLE, "water", "left"))
+        self.assertEqual(SPEC_EXAMPLE, markdown.move_definition(SPEC_EXAMPLE, "read", "right"))
+
+    def test_refuses_unknown_habit_or_direction(self):
+        with self.assertRaises(ValueError):
+            markdown.move_definition(SPEC_EXAMPLE, "missing", "right")
+        with self.assertRaises(ValueError):
+            markdown.move_definition(SPEC_EXAMPLE, "water", "up")
+
+
 if __name__ == "__main__":
     support.run()

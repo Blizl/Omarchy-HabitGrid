@@ -912,4 +912,40 @@ TestCase {
               "adding a habit shrinks the chip viewport to make room for the input")
     suite.panel.cancelAdd()
   }
+
+  function test_shift_and_ctrl_arrows_reorder_habits_and_keep_shift_hl_for_years() {
+    FakeCli.names = ["water", "exercise", "read"]
+    FakeCli.counts = ({ "water": 0, "exercise": 0, "read": 0 })
+    FakeCli.goals = ({ "water": 8, "exercise": 1, "read": 1 })
+    FakeCli.years = [2025]
+    openPanel()
+
+    compare(suite.panel.selectedHabit, "water")
+    // Shift+Right shifts "water" past "exercise" optimistically and persists it.
+    keyClick(Qt.Key_Right, Qt.ShiftModifier)
+    compare(suite.panel.allHabits[0].name, "exercise",
+            "Shift+Right moves selected habit right immediately")
+    compare(suite.panel.allHabits[1].name, "water")
+    compare(suite.panel.selectedHabit, "water", "selection follows the moved habit")
+    tryVerify(function () {
+      return FakeCli.names[0] === "exercise" && FakeCli.names[1] === "water"
+    }, 2000, "Shift+Right persisted the move through habitgrid move")
+
+    // Ctrl+Right shifts "water" to the end.
+    keyClick(Qt.Key_Right, Qt.ControlModifier)
+    tryVerify(function () {
+      return FakeCli.names[2] === "water"
+    }, 2000, "Ctrl+Right moves selected habit right")
+
+    // Shift+Left shifts "water" back left.
+    keyClick(Qt.Key_Left, Qt.ShiftModifier)
+    tryVerify(function () {
+      return FakeCli.names[1] === "water" && FakeCli.names[2] === "read"
+    }, 2000, "Shift+Left moves selected habit left")
+
+    // Shift+H still steps to the previous year rather than reordering.
+    keyClick("H")
+    tryVerify(function () { return suite.panel.viewingPast }, 2000,
+              "Shift+H still steps the year")
+  }
 }

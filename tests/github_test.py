@@ -214,5 +214,18 @@ class YearRangeTest(unittest.TestCase):
         self.assertEqual(("2025-01-01", "2025-12-31"), github.year_range(2025))
 
 
+class NoRedirectHandlerTest(unittest.TestCase):
+    def test_refuses_redirect_on_credentialed_requests(self):
+        import urllib.error
+        import urllib.request
+
+        handler = github._NoRedirectHandler()
+        req = urllib.request.Request(github.GRAPHQL_URL, headers={"Authorization": "Bearer secret"})
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/steal")
+        self.assertEqual(302, ctx.exception.code)
+        self.assertIn("refusing redirect", str(ctx.exception))
+
+
 if __name__ == "__main__":
     support.run()
